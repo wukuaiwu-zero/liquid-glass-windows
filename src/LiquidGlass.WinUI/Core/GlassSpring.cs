@@ -8,6 +8,7 @@ namespace LiquidGlass.WinUI.Core;
 /// <list type="bullet">
 ///   <item><c>Zeta &lt; 1</c>: underdamped (bouncy overshoot)</item>
 ///   <item><c>Zeta == 1</c>: critically damped (fast settle, no overshoot)</item>
+///   <item><c>Zeta &gt; 1</c>: overdamped (strictly monotonic slow settle, no overshoot)</item>
 /// </list>
 /// </summary>
 public readonly record struct SpringParams(float Omega, float Zeta);
@@ -34,9 +35,15 @@ public sealed class SpringState
     /// Advances this spring toward <paramref name="target"/> by <paramref name="dt"/> seconds (clamped for stability).
     /// Returns <see langword="true"/> if still moving (caller should schedule another frame).
     /// </summary>
-    public bool Step(float target, SpringParams parameters, float dt, bool reducedMotion = false)
+    public bool Step(float target, SpringParams parameters, float dt, bool reducedMotion = false) =>
+        Step(target, parameters, dt, reducedMotion, GlassSprings.Tempo);
+
+    /// <summary>
+    /// Advances this spring toward <paramref name="target"/> using an explicit <paramref name="tempo"/>.
+    /// </summary>
+    public bool Step(float target, SpringParams parameters, float dt, bool reducedMotion, GlassTempo tempo)
     {
-        if (reducedMotion)
+        if (reducedMotion || parameters.Omega <= 0f)
         {
             X = target;
             V = 0f;
@@ -49,13 +56,31 @@ public sealed class SpringState
             return !IsSettled(target);
         }
 
-        float tempoScale = GlassConfig.Tempo == GlassTempo.Quick ? 1.25f : 1f;
+        float tempoScale = tempo == GlassTempo.Quick ? 1.25f : 1f;
         float omega = parameters.Omega * tempoScale;
-        float zeta = parameters.Zeta;
+        float zeta = Math.Max(parameters.Zeta, 0f);
         float d = X - target;
 
-        if (zeta > 0.9995f)
+        if (zeta > 1.0005f)
         {
+            // Exact overdamped analytic solution: u(t) = c1 * e^(r1*t) + c2 * e^(r2*t)
+            double w = omega;
+            double z = zeta;
+            double s = w * Math.Sqrt(z * z - 1.0);
+            double r1 = -z * w + s;
+            double r2 = -z * w - s;
+            double c1 = (V - r2 * d) / (2.0 * s);
+            double c2 = d - c1;
+            double e1 = Math.Exp(r1 * clampedDt);
+            double e2 = Math.Exp(r2 * clampedDt);
+            double nx = c1 * e1 + c2 * e2;
+            double nv = c1 * r1 * e1 + c2 * r2 * e2;
+            X = target + (float)nx;
+            V = (float)nv;
+        }
+        else if (zeta >= 0.9995f)
+        {
+            // Exact critically damped analytic solution
             float b = V + omega * d;
             float e = (float)Math.Exp(-omega * clampedDt);
             X = target + (d + b * clampedDt) * e;
@@ -63,14 +88,17 @@ public sealed class SpringState
         }
         else
         {
-            float wd = omega * (float)Math.Sqrt(1.0 - zeta * zeta);
-            float b = (V + zeta * omega * d) / wd;
-            float e = (float)Math.Exp(-zeta * omega * clampedDt);
-            float cosW = (float)Math.Cos(wd * clampedDt);
-            float sinW = (float)Math.Sin(wd * clampedDt);
-            float nx = (d * cosW + b * sinW) * e;
-            X = target + nx;
-            V = e * wd * (b * cosW - d * sinW) - zeta * omega * nx;
+            // Exact underdamped analytic solution
+            double w = omega;
+            double z = zeta;
+            double wd = w * Math.Sqrt(1.0 - z * z);
+            double b = (V + z * w * d) / wd;
+            double e = Math.Exp(-z * w * clampedDt);
+            double cosW = Math.Cos(wd * clampedDt);
+            double sinW = Math.Sin(wd * clampedDt);
+            double nx = (d * cosW + b * sinW) * e;
+            X = target + (float)nx;
+            V = (float)(e * wd * (b * cosW - d * sinW) - z * w * nx);
         }
 
         if (IsSettled(target))
@@ -98,6 +126,9 @@ public enum GlassTempo
 
 public static class GlassSprings
 {
+    /// <summary>Global spring tempo backing <see cref="GlassConfig.Tempo"/>.</summary>
+    public static GlassTempo Tempo { get; set; } = GlassTempo.Default;
+
     public static readonly SpringParams Press = new(16f, 0.6f);
     public static readonly SpringParams HoverX = new(17f, 0.42f);
     public static readonly SpringParams HoverY = new(12f, 0.34f);

@@ -7,27 +7,26 @@
 
 #ifdef D2D_USE_SDK_HELPERS
 #include "d2d1effecthelpers.hlsli"
-#define SAMPLE_BACK(off) D2DSampleInputAtOffset(0, (off))
+#pragma warning(disable : 4121)
+#define SAMPLE_BACK(uv, off) D2DSampleInput(0, (uv).xy + (off) * (uv).zw)
 #else
 Texture2D InputTexture0 : register(t0);
 SamplerState InputSampler0 : register(s0);
-static float4 _d2dScenePos;
-static float4 _d2dUv0;
-float4 D2DGetScenePosition() { return _d2dScenePos; }
-#define SAMPLE_BACK(off) InputTexture0.Sample(InputSampler0, _d2dUv0.xy + (off) * _d2dUv0.zw)
+#define SAMPLE_BACK(uv, off) InputTexture0.SampleLevel(InputSampler0, (uv).xy + (off) * (uv).zw, 0.0)
 #endif
 
 cbuffer constants : register(b0)
 {
     float2 uSize;
     float  uProgress;
+    float  uUnit;        // DPI scale (dpi / 96.0); defaults to 1.0 at 100% DPI
     float2 uOrigin;
     float  uDir;
+    float  uBandW;
     float3 uCol1;
     float3 uCol2;
     float3 uCol3;
     float3 uCol4;
-    float  uBandW;
 };
 
 float3 paletteBand(float t)
@@ -38,13 +37,13 @@ float3 paletteBand(float t)
     return lerp(uCol3, uCol4, (x - 0.66) / 0.34);
 }
 
-float3 sampleClamped(float2 targetPx, float2 curPx, float2 maxCl)
+float3 sampleClamped(float2 targetPx, float2 curPx, float2 maxCl, float4 uv0)
 {
     float2 p = clamp(targetPx, float2(0.5, 0.5), maxCl);
-    return SAMPLE_BACK(p - curPx).rgb;
+    return SAMPLE_BACK(uv0, p - curPx).rgb;
 }
 
-float4 shadeWave(float2 px)
+float4 shadeWave(float2 px, float4 uv0)
 {
     float2 safeSize = max(uSize, float2(1.0, 1.0));
     float2 maxCl = max(safeSize - float2(0.5, 0.5), float2(0.5, 0.5));
@@ -89,14 +88,15 @@ float4 shadeWave(float2 px)
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    float dispAmt = band * 32.0 * sin(clamp(delta / w, -1.0, 1.0) * 1.5707);
+    float unit = max(uUnit, 1.0);
+    float dispAmt = band * 32.0 * unit * sin(clamp(delta / w, -1.0, 1.0) * 1.5707);
     float2 split = bendDir * dispAmt * 0.32;
     float2 baseP = px + bendDir * dispAmt;
-    float3 s0 = sampleClamped(baseP - split, px, maxCl);
-    float3 s1 = sampleClamped(baseP - split * 0.5, px, maxCl);
-    float3 s2 = sampleClamped(baseP, px, maxCl);
-    float3 s3 = sampleClamped(baseP + split * 0.5, px, maxCl);
-    float3 s4 = sampleClamped(baseP + split, px, maxCl);
+    float3 s0 = sampleClamped(baseP - split, px, maxCl, uv0);
+    float3 s1 = sampleClamped(baseP - split * 0.5, px, maxCl, uv0);
+    float3 s2 = sampleClamped(baseP, px, maxCl, uv0);
+    float3 s3 = sampleClamped(baseP + split * 0.5, px, maxCl, uv0);
+    float3 s4 = sampleClamped(baseP + split, px, maxCl, uv0);
     float3 scene = s0 * float3(0.571, 0.0, 0.0)
                  + s1 * float3(0.343, 0.206, 0.0)
                  + s2 * float3(0.086, 0.588, 0.086)
@@ -111,7 +111,7 @@ float4 shadeWave(float2 px)
 #ifdef D2D_USE_SDK_HELPERS
 D2D_PS_ENTRY(main)
 {
-    return shadeWave(D2DGetScenePosition().xy);
+    return shadeWave(D2DGetScenePosition().xy, D2DGetInputCoordinate(0));
 }
 #else
 float4 main(
@@ -120,8 +120,6 @@ float4 main(
     float4 texelSpaceInput0 : TEXCOORD0
 ) : SV_TARGET
 {
-    _d2dScenePos = sceneSpaceOutput;
-    _d2dUv0 = texelSpaceInput0;
-    return shadeWave(sceneSpaceOutput.xy);
+    return shadeWave(sceneSpaceOutput.xy, texelSpaceInput0);
 }
 #endif

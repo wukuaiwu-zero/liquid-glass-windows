@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Microsoft.Graphics.Canvas.Effects;
 
 namespace LiquidGlass.WinUI.Core;
@@ -26,39 +27,67 @@ public static class GlassShaders
     private static bool s_lensAttempted;
     private static bool s_metaballAttempted;
     private static bool s_waveAttempted;
+    private static bool s_lensEffectFailed;
+    private static bool s_metaballEffectFailed;
+    private static bool s_waveEffectFailed;
 
-    public static bool IsHlslAvailable => GetLensBytecode() != null;
+    public static bool IsHlslAvailable => !Volatile.Read(ref s_lensEffectFailed) && GetLensBytecode() != null;
 
-    public static byte[]? GetLensBytecode() => LoadOrCompile("GlassLens", ref s_lensBytes, ref s_lensAttempted);
+    public static byte[]? GetLensBytecode() => LoadOrCompile("GlassLens", ref s_lensBytes, ref s_lensAttempted, ref s_lensEffectFailed);
 
-    public static byte[]? GetMetaballBytecode() => LoadOrCompile("GlassMetaball", ref s_metaballBytes, ref s_metaballAttempted);
+    public static byte[]? GetMetaballBytecode() => LoadOrCompile("GlassMetaball", ref s_metaballBytes, ref s_metaballAttempted, ref s_metaballEffectFailed);
 
-    public static byte[]? GetWaveSweepBytecode() => LoadOrCompile("GlassWaveSweep", ref s_waveSweepBytes, ref s_waveAttempted);
+    public static byte[]? GetWaveSweepBytecode() => LoadOrCompile("GlassWaveSweep", ref s_waveSweepBytes, ref s_waveAttempted, ref s_waveEffectFailed);
 
-    public static PixelShaderEffect? CreateLensEffect() => CreateEffect(GetLensBytecode());
+    public static PixelShaderEffect? CreateLensEffect() =>
+        CreateEffect("GlassLens", GetLensBytecode(), ref s_lensBytes, ref s_lensEffectFailed);
 
-    public static PixelShaderEffect? CreateMetaballEffect() => CreateEffect(GetMetaballBytecode());
+    public static PixelShaderEffect? CreateMetaballEffect() =>
+        CreateEffect("GlassMetaball", GetMetaballBytecode(), ref s_metaballBytes, ref s_metaballEffectFailed);
 
-    public static PixelShaderEffect? CreateWaveSweepEffect() => CreateEffect(GetWaveSweepBytecode());
+    public static PixelShaderEffect? CreateWaveSweepEffect() =>
+        CreateEffect("GlassWaveSweep", GetWaveSweepBytecode(), ref s_waveSweepBytes, ref s_waveEffectFailed);
 
-    private static PixelShaderEffect? CreateEffect(byte[]? bytecode)
+    private static PixelShaderEffect? CreateEffect(
+        string shaderName,
+        byte[]? bytecode,
+        ref byte[]? cache,
+        ref bool failed)
     {
-        if (bytecode == null || bytecode.Length == 0) return null;
+        if (Volatile.Read(ref failed) || bytecode == null || bytecode.Length == 0)
+        {
+            return null;
+        }
+
         try
         {
             return new PixelShaderEffect(bytecode);
         }
-        catch
+        catch (Exception ex)
         {
+            lock (s_lock)
+            {
+                Volatile.Write(ref failed, true);
+                cache = null;
+            }
+
+            System.Diagnostics.Debug.WriteLine($"[LiquidGlass.WinUI] PixelShaderEffect creation failed ({shaderName}): {ex.Message}");
             return null;
         }
     }
 
-    private static byte[]? LoadOrCompile(string shaderName, ref byte[]? cache, ref bool attempted)
+    private static byte[]? LoadOrCompile(
+        string shaderName,
+        ref byte[]? cache,
+        ref bool attempted,
+        ref bool failed)
     {
-        if (attempted) return cache;
+        if (Volatile.Read(ref failed)) return null;
+        if (Volatile.Read(ref attempted)) return Volatile.Read(ref cache);
+
         lock (s_lock)
         {
+            if (failed) return null;
             if (attempted) return cache;
             attempted = true;
 
@@ -105,8 +134,8 @@ public static class GlassShaders
         ID3DBlob? errorBlob = null;
         try
         {
-            // D3DCOMPILE_OPTIMIZATION_LEVEL3 = 1 << 15
-            const uint flags1 = 1u << 15;
+            // D3DCOMPILE_OPTIMIZATION_LEVEL1 = 0u (avoids multi-second first-draw UI freeze of LEVEL3 when .bin is absent)
+            const uint flags1 = 0u;
             int hr = D3DCompile(
                 sourceUtf8,
                 (nuint)sourceUtf8.Length,

@@ -51,6 +51,7 @@ public class GlassSwitch : UserControl
 
     private readonly List<(float X, long TimeMs)> _touchTrail = new(12);
     private uint? _capturedPointerId;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _pressed;
     private bool _dragging;
@@ -102,8 +103,6 @@ public class GlassSwitch : UserControl
             VerticalAlignment = VerticalAlignment.Stretch,
             IsHitTestVisible = false
         };
-        _canvas.Draw += OnCanvasDraw;
-        _canvas.CreateResources += OnCanvasCreateResources;
 
         var root = new Grid
         {
@@ -141,6 +140,12 @@ public class GlassSwitch : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.Draw += OnCanvasDraw;
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvasHooked = true;
+        }
         EnsureHandCursor();
         GlassConfig.AddThemeListener(_themeListener);
         _canvas.Invalidate();
@@ -156,6 +161,12 @@ public class GlassSwitch : UserControl
         _dragging = false;
         _capturedPointerId = null;
         _touchTrail.Clear();
+        if (_canvasHooked)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvasHooked = false;
+        }
         DisposeRenderResources();
     }
 

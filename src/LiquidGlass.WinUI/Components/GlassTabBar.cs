@@ -93,6 +93,7 @@ public class GlassTabBar : UserControl
     private readonly SpringState _clearSpring = new(0f, 0f);
 
     private uint? _capturedPointerId;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _held;
     private bool _dragged;
@@ -167,8 +168,6 @@ public class GlassTabBar : UserControl
             VerticalAlignment = VerticalAlignment.Stretch,
             IsHitTestVisible = false
         };
-        _canvas.Draw += OnCanvasDraw;
-        _canvas.CreateResources += OnCanvasCreateResources;
 
         var root = new Grid
         {
@@ -202,6 +201,12 @@ public class GlassTabBar : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.Draw += OnCanvasDraw;
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvasHooked = true;
+        }
         EnsureHandCursor();
         GlassConfig.AddThemeListener(_themeListener);
         AttachBackdropLayout();
@@ -219,6 +224,12 @@ public class GlassTabBar : UserControl
         _dragged = false;
         _raised = false;
         _capturedPointerId = null;
+        if (_canvasHooked)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvasHooked = false;
+        }
         DisposeRenderResources();
     }
 

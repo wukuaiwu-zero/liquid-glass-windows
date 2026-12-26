@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.UI;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -148,7 +149,7 @@ public static class GlassSweep
         {
             XamlRoot = xamlRoot,
             IsLightDismissEnabled = false,
-            ShouldConstrainToRootBounds = false
+            ShouldConstrainToRootBounds = true
         };
 
         var overlay = new SweepWaveOverlay(
@@ -206,6 +207,7 @@ internal sealed class SweepWaveOverlay : Grid
     private float _cachedDpiScale = -1f;
     private bool _hasUSize;
     private bool _hasUProgress;
+    private bool _hasUUnit;
     private bool _hasUOrigin;
     private bool _hasUDir;
     private bool _hasUCol1;
@@ -274,6 +276,7 @@ internal sealed class SweepWaveOverlay : Grid
                 var props = _waveEffect.Properties;
                 _hasUSize = props.ContainsKey("uSize");
                 _hasUProgress = props.ContainsKey("uProgress");
+                _hasUUnit = props.ContainsKey("uUnit");
                 _hasUOrigin = props.ContainsKey("uOrigin");
                 _hasUDir = props.ContainsKey("uDir");
                 _hasUCol1 = props.ContainsKey("uCol1");
@@ -290,6 +293,7 @@ internal sealed class SweepWaveOverlay : Grid
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
+        _canvas.CreateResources += OnCanvasCreateResources;
         _canvas.Draw += OnCanvasDraw;
         Children.Add(_canvas);
 
@@ -388,6 +392,7 @@ internal sealed class SweepWaveOverlay : Grid
         }
 
         Unloaded -= OnOverlayUnloaded;
+        _canvas.CreateResources -= OnCanvasCreateResources;
         _canvas.Draw -= OnCanvasDraw;
         try
         {
@@ -398,6 +403,34 @@ internal sealed class SweepWaveOverlay : Grid
             // Ignore if already detached during teardown
         }
 
+        DisposeWaveResources();
+
+        _popup.IsOpen = false;
+        _popup.Child = null;
+        _completion.TrySetResult(true);
+    }
+
+    private void OnCanvasCreateResources(CanvasControl sender, CanvasCreateResourcesEventArgs args)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // On DeviceLost, release snapshot & shader bound to the dead CanvasDevice so we degrade cleanly to fallback gradient
+        if (_snapshot is not null && !ReferenceEquals(_snapshot.Device, sender.Device))
+        {
+            DisposeWaveResources();
+        }
+        else
+        {
+            _fallbackLinearBrush?.Dispose();
+            _fallbackLinearBrush = null;
+        }
+    }
+
+    private void DisposeWaveResources()
+    {
         if (_waveEffect is not null)
         {
             _waveEffect.Source1 = null;
@@ -424,10 +457,6 @@ internal sealed class SweepWaveOverlay : Grid
 
         _snapshot?.Dispose();
         _snapshot = null;
-
-        _popup.IsOpen = false;
-        _popup.Child = null;
-        _completion.TrySetResult(true);
     }
 
     private Color ColorAt(int index, Color fallback) =>
@@ -440,8 +469,8 @@ internal sealed class SweepWaveOverlay : Grid
             return;
         }
 
-        float w = (float)sender.ActualWidth;
-        float h = (float)sender.ActualHeight;
+        float w = (float)sender.Size.Width;
+        float h = (float)sender.Size.Height;
         if (w <= 1f || h <= 1f)
         {
             return;
@@ -449,7 +478,10 @@ internal sealed class SweepWaveOverlay : Grid
 
         var session = args.DrawingSession;
 
-        if (_waveEffect is not null && _scaledEffect is not null && _snapshot is not null)
+        if (_waveEffect is not null
+            && _scaledEffect is not null
+            && _snapshot is not null
+            && ReferenceEquals(_snapshot.Device, sender.Device))
         {
             float dpiScale = Math.Max(sender.Dpi / 96f, 1f);
             if (MathF.Abs(w - _cachedScaleW) > 0.25f
@@ -466,6 +498,7 @@ internal sealed class SweepWaveOverlay : Grid
 
                 var props = _waveEffect.Properties;
                 if (_hasUSize) props["uSize"] = new Vector2(w * dpiScale, h * dpiScale);
+                if (_hasUUnit) props["uUnit"] = dpiScale;
                 if (_hasUOrigin) props["uOrigin"] = new Vector2(w * dpiScale * 0.5f, h * dpiScale * 0.5f);
             }
 

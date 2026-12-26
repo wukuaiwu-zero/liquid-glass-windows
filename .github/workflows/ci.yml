@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    name: Core Unit & Shader Contract Tests (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run xUnit tests
+        run: dotnet test tests/LiquidGlass.Core.Tests/LiquidGlass.Core.Tests.csproj -c Release --verbosity normal
+
+  windows-build:
+    name: WinUI 3 Build, Dual-Path HLSL FXC & NuGet Pack
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Verify BOTH HLSL compilation paths with FXC (/WX)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
+          $candidates = @('10.0.26100.0', '10.0.22621.0', '10.0.22000.0', '10.0.20348.0', '10.0.19041.0')
+          $fxc = $null
+          $umInc = $null
+          foreach ($ver in $candidates) {
+            $inc = Join-Path $sdkRoot "Include\$ver\um"
+            $exe = Join-Path $sdkRoot "bin\$ver\x64\fxc.exe"
+            if ((Test-Path (Join-Path $inc 'd2d1effecthelpers.hlsli')) -and (Test-Path $exe)) {
+              $fxc = $exe
+              $umInc = $inc
+              Write-Host "Using Windows SDK $ver ($fxc)"
+              break
+            }
+          }
+          if (-not $fxc -or -not $umInc) {
+            throw "Windows SDK fxc.exe / d2d1effecthelpers.hlsli not found under $sdkRoot"
+          }
+
+          $outDir = Join-Path $env:RUNNER_TEMP 'hlsl-verify'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          foreach ($name in @('GlassLens', 'GlassMetaball', 'GlassWaveSweep')) {
+            $src = "src/LiquidGlass.WinUI/Shaders/$name.hlsl"
+            $fxlib = Join-Path $outDir "$name.fxlib"
+            $bin = Join-Path $outDir "$name.bin"
+            $rtBin = Join-Path $outDir "$name.runtime.bin"
+
+            Write-Host "=== [$name] Pass 1: lib_4_0 D2D_FUNCTION (SDK helpers, /WX) ==="
+            & $fxc /nologo /WX /T lib_4_0 /D D2D_FUNCTION /D D2D_ENTRY=main /D D2D_USE_SDK_HELPERS /I $umInc /Fl $fxlib $src
+            if ($LASTEXITCODE -ne 0) { throw "FXC D2D_FUNCTION failed for $name" }
+
+            Write-Host "=== [$name] Pass 2: ps_4_0 D2D_FULL_SHADER + /setprivate (SDK helpers, /WX) ==="
+            & $fxc /nologo /WX /T ps_4_0 /E main /D D2D_FULL_SHADER /D D2D_ENTRY=main /D D2D_USE_SDK_HELPERS /I $umInc /setprivate $fxlib /Fo $bin $src
+            if ($LASTEXITCODE -ne 0) { throw "FXC D2D_FULL_SHADER failed for $name" }
+
+            Write-Host "=== [$name] Runtime #else path: ps_4_0 without SDK includes (/WX) ==="
+            & $fxc /nologo /WX /T ps_4_0 /E main /Fo $rtBin $src
+            if ($LASTEXITCODE -ne 0) { throw "FXC runtime #else path failed for $name" }
+          }
+
+      - name: Build LiquidGlass.WinUI (x64, Release, RequireCompiledGlassShaders)
+        run: dotnet build src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -c Release -p:Platform=x64 -p:RequireCompiledGlassShaders=true
+
+      - name: Build LiquidGlass.WinUI (ARM64, Release, RequireCompiledGlassShaders)
+        run: dotnet build src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -c Release -p:Platform=ARM64 -p:RequireCompiledGlassShaders=true
+
+      - name: Pack NuGet package (AnyCPU, Release, RequireCompiledGlassShaders)
+        run: dotnet pack src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -c Release -p:Platform=AnyCPU -p:RequireCompiledGlassShaders=true -o artifacts/nupkg
+
+      - name: Verify embedded precompiled shader resources and NuGet outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nupkgs = Get-ChildItem artifacts/nupkg/*.nupkg
+          $snupkgs = Get-ChildItem artifacts/nupkg/*.snupkg
+          if ($nupkgs.Count -lt 1) { throw 'Missing .nupkg output' }
+          if ($snupkgs.Count -lt 1) { throw 'Missing .snupkg symbol package output' }
+          Write-Host "Packed: $($nupkgs.Name) + $($snupkgs.Name)"
+
+          $dll = 'src/LiquidGlass.WinUI/bin/x64/Release/net8.0-windows10.0.19041.0/LiquidGlass.WinUI.dll'
+          if (-not (Test-Path $dll)) { throw "Built assembly not found: $dll" }
+          $bytes = [System.IO.File]::ReadAllBytes($dll)
+          $asm = [System.Reflection.Assembly]::Load($bytes)
+          $names = $asm.GetManifestResourceNames()
+          foreach ($res in @(
+            'LiquidGlass.WinUI.Shaders.GlassLens.bin',
+            'LiquidGlass.WinUI.Shaders.GlassMetaball.bin',
+            'LiquidGlass.WinUI.Shaders.GlassWaveSweep.bin',
+            'LiquidGlass.WinUI.Shaders.GlassLens.hlsl',
+            'LiquidGlass.WinUI.Shaders.GlassMetaball.hlsl',
+            'LiquidGlass.WinUI.Shaders.GlassWaveSweep.hlsl')) {
+            if ($names -notcontains $res) {
+              throw "Missing embedded shader resource '$res'. Available: $($names -join ', ')"
+            }
+          }
+          Write-Host 'Verified all 6 embedded HLSL (.hlsl + precompiled .bin) resources in LiquidGlass.WinUI.dll'

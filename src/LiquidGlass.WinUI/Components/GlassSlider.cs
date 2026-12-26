@@ -49,6 +49,7 @@ public class GlassSlider : UserControl
     private float _smoothStretch;
 
     private uint? _capturedPointerId;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _pressed;
     private float _dragStartX;
@@ -98,8 +99,6 @@ public class GlassSlider : UserControl
             VerticalAlignment = VerticalAlignment.Stretch,
             IsHitTestVisible = false
         };
-        _canvas.Draw += OnCanvasDraw;
-        _canvas.CreateResources += OnCanvasCreateResources;
 
         var root = new Grid
         {
@@ -127,6 +126,12 @@ public class GlassSlider : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.Draw += OnCanvasDraw;
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvasHooked = true;
+        }
         EnsureHandCursor();
         GlassConfig.AddThemeListener(_themeListener);
         _canvas.Invalidate();
@@ -140,6 +145,12 @@ public class GlassSlider : UserControl
         _animHandle.Stop();
         _pressed = false;
         _capturedPointerId = null;
+        if (_canvasHooked)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvasHooked = false;
+        }
         DisposeRenderResources();
     }
 

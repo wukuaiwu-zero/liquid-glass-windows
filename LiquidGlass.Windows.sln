@@ -6,20 +6,26 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "LiquidGlass.WinUI", "src\Li
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
 		Debug|ARM64 = Debug|ARM64
 		Debug|x64 = Debug|x64
 		Debug|x86 = Debug|x86
+		Release|Any CPU = Release|Any CPU
 		Release|ARM64 = Release|ARM64
 		Release|x64 = Release|x64
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|Any CPU.ActiveCfg = Debug|AnyCPU
+		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|Any CPU.Build.0 = Debug|AnyCPU
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|ARM64.ActiveCfg = Debug|ARM64
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|ARM64.Build.0 = Debug|ARM64
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|x64.ActiveCfg = Debug|x64
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|x64.Build.0 = Debug|x64
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|x86.ActiveCfg = Debug|x86
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Debug|x86.Build.0 = Debug|x86
+		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Release|Any CPU.ActiveCfg = Release|AnyCPU
+		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Release|Any CPU.Build.0 = Release|AnyCPU
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Release|ARM64.ActiveCfg = Release|ARM64
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Release|ARM64.Build.0 = Release|ARM64
 		{7F5D2E94-6B39-4D28-9E15-3A8C14F7E201}.Release|x64.ActiveCfg = Release|x64

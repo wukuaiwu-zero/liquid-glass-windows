@@ -86,6 +86,7 @@ public class GlassCheckbox : UserControl
     private readonly SpringState _pressSpring = new(0f, 0f);
 
     private uint? _capturedPointerId;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _pressed;
 
@@ -153,8 +154,6 @@ public class GlassCheckbox : UserControl
             VerticalAlignment = VerticalAlignment.Stretch,
             IsHitTestVisible = false
         };
-        _canvas.Draw += OnCanvasDraw;
-        _canvas.CreateResources += OnCanvasCreateResources;
 
         var root = new Grid
         {
@@ -191,6 +190,12 @@ public class GlassCheckbox : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.Draw += OnCanvasDraw;
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvasHooked = true;
+        }
         EnsureHandCursor();
         GlassConfig.AddThemeListener(_themeListener);
         AttachBackdropLayout();
@@ -213,6 +218,12 @@ public class GlassCheckbox : UserControl
         _pressSpring.Snap(0f);
         _capturedPointerId = null;
         _capKeyGen = long.MinValue;
+        if (_canvasHooked)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvasHooked = false;
+        }
         DisposeRenderResources();
     }
 

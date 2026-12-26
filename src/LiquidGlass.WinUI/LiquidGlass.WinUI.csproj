@@ -7,19 +7,28 @@
     <AssemblyName>LiquidGlass.WinUI</AssemblyName>
     <OutputType>Library</OutputType>
     <UseWinUI>true</UseWinUI>
-    <Platforms>x86;x64;ARM64</Platforms>
+    <Platforms>AnyCPU;x86;x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
 
+    <!-- Optional strict CI gate: fail build if fxc.exe / d2d1effecthelpers.hlsli cannot precompile HLSL shaders -->
+    <RequireCompiledGlassShaders Condition="'$(RequireCompiledGlassShaders)' == ''">false</RequireCompiledGlassShaders>
+
     <!-- NuGet Package Metadata -->
     <PackageId>LiquidGlass.WinUI</PackageId>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Authors>Liquid Glass Windows contributors</Authors>
     <Description>Native WinUI 3 + Win2D + HLSL refractive liquid glass UI component library (all 22 components + motion helpers), ported 1:1 from liquid-glass-android.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/wukuaiwu-zero/liquid-glass-windows</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/wukuaiwu-zero/liquid-glass-windows.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>winui;winui3;win2d;hlsl;direct2d;liquid-glass;glassmorphism;ui;controls;windows</PackageTags>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <ItemGroup>
@@ -39,7 +48,7 @@
     <EmbeddedResource Include="Shaders\GlassWaveSweep.hlsl" LogicalName="LiquidGlass.WinUI.Shaders.GlassWaveSweep.hlsl" />
   </ItemGroup>
 
-  <!-- Optional build-time HLSL compilation via Windows SDK fxc.exe for zero startup shader compile latency -->
+  <!-- Optional build-time two-pass HLSL compilation (D2D_FUNCTION + D2D_FULL_SHADER) via Windows SDK fxc.exe -->
   <ItemGroup>
     <_GlassHlslShader Include="Shaders\GlassLens.hlsl" />
     <_GlassHlslShader Include="Shaders\GlassMetaball.hlsl" />
@@ -50,13 +59,23 @@
     <PropertyGroup>
       <_WinSdkRoot Condition="'$(WindowsSdkDir)' != ''">$(WindowsSdkDir)</_WinSdkRoot>
       <_WinSdkRoot Condition="'$(_WinSdkRoot)' == ''">$(Registry:HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Kits\Installed Roots@KitsRoot10)</_WinSdkRoot>
+      <_WinSdkRoot Condition="'$(_WinSdkRoot)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\')">C:\Program Files (x86)\Windows Kits\10\</_WinSdkRoot>
       <_WinSdkRoot Condition="'$(_WinSdkRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(_WinSdkRoot)'))</_WinSdkRoot>
-      <_WinSdkVer Condition="'$(TargetPlatformVersion)' != ''">$(TargetPlatformVersion)</_WinSdkVer>
-      <_WinSdkVer Condition="'$(_WinSdkVer)' == ''">10.0.19041.0</_WinSdkVer>
-      <_FxcExe Condition="'$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)bin\$(_WinSdkVer)\x64\fxc.exe')">$(_WinSdkRoot)bin\$(_WinSdkVer)\x64\fxc.exe</_FxcExe>
-      <_FxcExe Condition="'$(_FxcExe)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)bin\$(_WinSdkVer)\arm64\fxc.exe')">$(_WinSdkRoot)bin\$(_WinSdkVer)\arm64\fxc.exe</_FxcExe>
-      <_FxcExe Condition="'$(_FxcExe)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)bin\$(_WinSdkVer)\x86\fxc.exe')">$(_WinSdkRoot)bin\$(_WinSdkVer)\x86\fxc.exe</_FxcExe>
-      <_WinSdkUmInc Condition="'$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)Include\$(_WinSdkVer)\um\d2d1effecthelpers.hlsli')">$(_WinSdkRoot)Include\$(_WinSdkVer)\um</_WinSdkUmInc>
+      <_EnvWinSdkVer Condition="'$(WindowsSDKVersion)' != ''">$(WindowsSDKVersion.TrimEnd('\'))</_EnvWinSdkVer>
+
+      <!-- Probe installed Windows SDK versions in descending order for matching fxc.exe + d2d1effecthelpers.hlsli -->
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and '$(_EnvWinSdkVer)' != '' and Exists('$(_WinSdkRoot)Include\$(_EnvWinSdkVer)\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\$(_EnvWinSdkVer)\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\$(_EnvWinSdkVer)\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\$(_EnvWinSdkVer)\x86\fxc.exe'))">$(_EnvWinSdkVer)</_WinSdkVer>
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)Include\10.0.26100.0\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\10.0.26100.0\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.26100.0\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.26100.0\x86\fxc.exe'))">10.0.26100.0</_WinSdkVer>
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)Include\10.0.22621.0\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\10.0.22621.0\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.22621.0\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.22621.0\x86\fxc.exe'))">10.0.22621.0</_WinSdkVer>
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)Include\10.0.22000.0\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\10.0.22000.0\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.22000.0\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.22000.0\x86\fxc.exe'))">10.0.22000.0</_WinSdkVer>
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)Include\10.0.20348.0\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\10.0.20348.0\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.20348.0\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.20348.0\x86\fxc.exe'))">10.0.20348.0</_WinSdkVer>
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and Exists('$(_WinSdkRoot)Include\10.0.19041.0\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\10.0.19041.0\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.19041.0\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\10.0.19041.0\x86\fxc.exe'))">10.0.19041.0</_WinSdkVer>
+      <_WinSdkVer Condition="'$(_WinSdkVer)' == '' and '$(_WinSdkRoot)' != '' and '$(TargetPlatformVersion)' != '' and Exists('$(_WinSdkRoot)Include\$(TargetPlatformVersion)\um\d2d1effecthelpers.hlsli') and (Exists('$(_WinSdkRoot)bin\$(TargetPlatformVersion)\x64\fxc.exe') or Exists('$(_WinSdkRoot)bin\$(TargetPlatformVersion)\arm64\fxc.exe') or Exists('$(_WinSdkRoot)bin\$(TargetPlatformVersion)\x86\fxc.exe'))">$(TargetPlatformVersion)</_WinSdkVer>
+
+      <_FxcExe Condition="'$(_WinSdkVer)' != '' and Exists('$(_WinSdkRoot)bin\$(_WinSdkVer)\x64\fxc.exe')">$(_WinSdkRoot)bin\$(_WinSdkVer)\x64\fxc.exe</_FxcExe>
+      <_FxcExe Condition="'$(_FxcExe)' == '' and '$(_WinSdkVer)' != '' and Exists('$(_WinSdkRoot)bin\$(_WinSdkVer)\arm64\fxc.exe')">$(_WinSdkRoot)bin\$(_WinSdkVer)\arm64\fxc.exe</_FxcExe>
+      <_FxcExe Condition="'$(_FxcExe)' == '' and '$(_WinSdkVer)' != '' and Exists('$(_WinSdkRoot)bin\$(_WinSdkVer)\x86\fxc.exe')">$(_WinSdkRoot)bin\$(_WinSdkVer)\x86\fxc.exe</_FxcExe>
+      <_WinSdkUmInc Condition="'$(_WinSdkVer)' != '' and Exists('$(_WinSdkRoot)Include\$(_WinSdkVer)\um\d2d1effecthelpers.hlsli')">$(_WinSdkRoot)Include\$(_WinSdkVer)\um</_WinSdkUmInc>
       <_CompiledShadersDir>$([MSBuild]::EnsureTrailingSlash('$(IntermediateOutputPath)'))CompiledShaders\</_CompiledShadersDir>
     </PropertyGroup>
   </Target>
@@ -65,18 +84,26 @@
           DependsOnTargets="_ResolveGlassHlslPaths"
           Inputs="@(_GlassHlslShader)"
           Outputs="@(_GlassHlslShader->'$(_CompiledShadersDir)%(Filename).bin')">
+    <Error Condition="'$(RequireCompiledGlassShaders)' == 'true' and ('$(_FxcExe)' == '' or '$(_WinSdkUmInc)' == '')"
+           Text="LiquidGlass.WinUI: RequireCompiledGlassShaders=true, but Windows SDK fxc.exe or d2d1effecthelpers.hlsli was not found under '$(_WinSdkRoot)'." />
     <MakeDir Directories="$(_CompiledShadersDir)" Condition="'$(_FxcExe)' != '' and '$(_WinSdkUmInc)' != ''" />
+    <!-- Pass 1: Direct2D export function library (.fxlib) for effect shader linking -->
     <Exec Condition="'$(_FxcExe)' != '' and '$(_WinSdkUmInc)' != ''"
-          Command="&quot;$(_FxcExe)&quot; /nologo /T ps_4_0 /E main /D D2D_FULL_SHADER /D D2D_ENTRY=main /D D2D_USE_SDK_HELPERS /I &quot;$(_WinSdkUmInc)&quot; /Fo &quot;$(_CompiledShadersDir)%(_GlassHlslShader.Filename).bin&quot; &quot;%(_GlassHlslShader.FullPath)&quot;" />
+          Command="&quot;$(_FxcExe)&quot; /nologo /T lib_4_0 /D D2D_FUNCTION /D D2D_ENTRY=main /D D2D_USE_SDK_HELPERS /I &quot;$(_WinSdkUmInc)&quot; /Fl &quot;$(_CompiledShadersDir)%(_GlassHlslShader.Filename).fxlib&quot; &quot;%(_GlassHlslShader.FullPath)&quot;" />
+    <!-- Pass 2: Full pixel shader (.bin) with linked function library embedded as private data -->
+    <Exec Condition="'$(_FxcExe)' != '' and '$(_WinSdkUmInc)' != ''"
+          Command="&quot;$(_FxcExe)&quot; /nologo /T ps_4_0 /E main /D D2D_FULL_SHADER /D D2D_ENTRY=main /D D2D_USE_SDK_HELPERS /I &quot;$(_WinSdkUmInc)&quot; /setprivate &quot;$(_CompiledShadersDir)%(_GlassHlslShader.Filename).fxlib&quot; /Fo &quot;$(_CompiledShadersDir)%(_GlassHlslShader.Filename).bin&quot; &quot;%(_GlassHlslShader.FullPath)&quot;" />
     <Message Condition="'$(_FxcExe)' == '' or '$(_WinSdkUmInc)' == ''"
              Importance="normal"
-             Text="LiquidGlass.WinUI: fxc.exe / d2d1effecthelpers.hlsli not found for SDK $(_WinSdkVer); embedded HLSL sources will be compiled at runtime via d3dcompiler_47.dll." />
+             Text="LiquidGlass.WinUI: fxc.exe / d2d1effecthelpers.hlsli not found; embedded HLSL sources will be compiled at runtime via d3dcompiler_47.dll." />
   </Target>
 
   <!-- Always runs (even when CompileGlassHlslShaders is skipped incrementally) so compiled .bin resources remain embedded -->
   <Target Name="EmbedCompiledGlassHlslShaders"
           DependsOnTargets="_ResolveGlassHlslPaths;CompileGlassHlslShaders"
           BeforeTargets="AssignTargetPaths;PrepareResourceNames">
+    <Error Condition="'$(RequireCompiledGlassShaders)' == 'true' and (!Exists('$(_CompiledShadersDir)GlassLens.bin') or !Exists('$(_CompiledShadersDir)GlassMetaball.bin') or !Exists('$(_CompiledShadersDir)GlassWaveSweep.bin'))"
+           Text="LiquidGlass.WinUI: RequireCompiledGlassShaders=true, but one or more compiled shader binaries are missing in '$(_CompiledShadersDir)'." />
     <ItemGroup>
       <EmbeddedResource Include="$(_CompiledShadersDir)GlassLens.bin"
                         Condition="Exists('$(_CompiledShadersDir)GlassLens.bin')"
@@ -87,6 +114,12 @@
       <EmbeddedResource Include="$(_CompiledShadersDir)GlassWaveSweep.bin"
                         Condition="Exists('$(_CompiledShadersDir)GlassWaveSweep.bin')"
                         LogicalName="LiquidGlass.WinUI.Shaders.GlassWaveSweep.bin" />
+      <FileWrites Include="$(_CompiledShadersDir)GlassLens.fxlib"
+                  Condition="Exists('$(_CompiledShadersDir)GlassLens.fxlib')" />
+      <FileWrites Include="$(_CompiledShadersDir)GlassMetaball.fxlib"
+                  Condition="Exists('$(_CompiledShadersDir)GlassMetaball.fxlib')" />
+      <FileWrites Include="$(_CompiledShadersDir)GlassWaveSweep.fxlib"
+                  Condition="Exists('$(_CompiledShadersDir)GlassWaveSweep.fxlib')" />
       <FileWrites Include="$(_CompiledShadersDir)GlassLens.bin"
                   Condition="Exists('$(_CompiledShadersDir)GlassLens.bin')" />
       <FileWrites Include="$(_CompiledShadersDir)GlassMetaball.bin"

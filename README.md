@@ -4,7 +4,7 @@
 
 - **纯组件库、零冗余外部框架依赖**：仅依赖 `Microsoft.WindowsAppSDK`（1.6）与 `Microsoft.Graphics.Win2D`（1.3.2），可直接以项目引用或 NuGet 包形式接入任意 WinUI 3 桌面应用
 - **三层自动演进 HLSL 折射管线**：
-  1. **构建期 `fxc.exe` 预编译字节码**（检测到 Windows SDK 时自动编译嵌入 `Shaders/*.bin`，启动零延迟）
+  1. **构建期 `fxc.exe` 双阶段预编译字节码**（自动探测 Windows 10/11 SDK 并以 `lib_4_0` `D2D_FUNCTION` + `ps_4_0` `D2D_FULL_SHADER` `/setprivate` 编译嵌入 `Shaders/*.bin`，支持 Direct2D Shader Linking 且启动零延迟）
   2. **零配置运行时 `D3DCompile`**（通过 Windows 10/11 系统自带的 `d3dcompiler_47.dll` 即时编译嵌入的 `ps_4_0` HLSL 源码）
   3. **Win2D GPU 矢量磨砂自动降级**（多层磨砂渐变、方向性高光描边、阴影与完全一致的阻尼弹簧物理）
 - **真物理液态光学**：Apple 连续超椭圆（Squircle 0.8125）与圆角 SDF、斜面法线、径向放大、边缘折射与 R/G/B 色散、12-bit 伽马加权三通道可分离磨砂模糊、边缘高光与焦散、指针跟随光斑、Metaball 液滴融合（`smin`）以及 5-Tap 色散波浪转场
@@ -12,12 +12,14 @@
 
 ## 目录结构
 
-- `LiquidGlass.Windows.sln` — 解决方案文件（`x64` / `x86` / `ARM64`）
+- `LiquidGlass.Windows.sln` — 解决方案文件（`AnyCPU` / `x64` / `x86` / `ARM64`）
 - `Directory.Build.props` — C# 12、`Nullable=enable`、`ImplicitUsings=disable` 统一配置
 - `src/LiquidGlass.WinUI/` — 独立 WinUI 3 类库项目（`net8.0-windows10.0.19041.0`）
   - `Shaders/` — 3 套 Direct2D `ps_4_0` HLSL 着色器：`GlassLens.hlsl`、`GlassMetaball.hlsl`、`GlassWaveSweep.hlsl`
-  - `Core/` — 核心渲染与物理引擎：`GlassTokens.cs`、`GlassSpring.cs`、`GlassFrameLoop.cs`、`GlassShaders.cs`、`GlassBackdropLayout.cs`、`GlassRenderer.cs`、`GlassSurfaceView.cs`、`GlassIcons.cs`（27 个矢量图标）、`GlassMotionViews.cs`（`GlassCounter`、`GlassSwapText`）
+  - `Core/` — 核心渲染与物理引擎：`GlassTokens.cs`、`GlassSpring.cs`、`GlassImageMath.cs`、`GlassFrameLoop.cs`、`GlassShaders.cs`、`GlassBackdropLayout.cs`、`GlassRenderer.cs`、`GlassSurfaceView.cs`、`GlassIcons.cs`（27 个矢量图标）、`GlassMotionViews.cs`（`GlassCounter`、`GlassSwapText`）
   - `Components/` — 全部 **22** 个液态玻璃组件与浮层基础组件 `GlassPopupOverlay.cs`
+- `tests/LiquidGlass.Core.Tests/` — 跨平台 xUnit 单元测试（`net10.0`，可在 macOS / Linux / Windows 上运行弹簧物理、数学工具、伽马磨砂模糊与 HLSL CBuffer/资源契约校验）
+- `.github/workflows/ci.yml` — GitHub Actions CI（Ubuntu 跨平台单测 + Windows 双路径 FXC `/WX` 校验、x64/ARM64 构建与 `AnyCPU` NuGet 打包）
 
 ## 已移植的全部 22 个组件
 
@@ -72,9 +74,9 @@
     xmlns:lg="using:LiquidGlass.WinUI.Core"
     xmlns:lgc="using:LiquidGlass.WinUI.Components">
 
-    <lg:GlassBackdropLayout x:Name="Backdrop">
+    <lg:GlassBackdropLayout x:Name="Backdrop" BackdropSource="{x:Bind WallpaperLayer}">
         <!-- 底层背景内容（图片、渐变、网格或滚动内容） -->
-        <Image Source="ms-appx:///Assets/Wallpaper.jpg" Stretch="UniformToFill" />
+        <Image x:Name="WallpaperLayer" Source="ms-appx:///Assets/Wallpaper.jpg" Stretch="UniformToFill" />
 
         <!-- 前景液态玻璃组件 -->
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
@@ -91,6 +93,8 @@
     </lg:GlassBackdropLayout>
 </Page>
 ```
+
+> **关于 `BackdropSource` 的最佳实践**：推荐将底层背景视图显式绑定到 `GlassBackdropLayout.BackdropSource`，以彻底避免前景玻璃控件自采反馈。即使未显式指定 `BackdropSource`，只要将背景层放在 `GlassBackdropLayout` 的第一个子节点（`Children[0]`），所有同级前景层及弹窗/通知浮层都会自动优先采集 `Children[0]`。
 
 ### 3. 在 C# 中调用弹窗、通知、全局主题与波浪转场
 
@@ -124,22 +128,30 @@ await GlassSweep.SweepPageAsync(
     onSwapPage: () => SwitchContentView());
 ```
 
-## 构建与打包（Windows 10/11 + .NET 8 SDK）
+## 构建、测试与打包
 
-需要安装 **.NET 8 SDK** 与 **Windows App SDK / Windows 10 SDK (10.0.19041.0+)**：
+### 1. 跨平台核心单元测试（macOS / Linux / Windows，.NET 10 SDK）
 
-```powershell
-# 构建 x64 Debug / Release
-dotnet build LiquidGlass.Windows.sln -p:Platform=x64 -c Release
+无需 Windows 环境即可运行弹簧物理、数学函数、12-bit 伽马磨砂模糊与 HLSL 契约校验测试：
 
-# 支持多架构构建（x64 / x86 / ARM64）
-dotnet build src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -p:Platform=ARM64 -c Release
-
-# 打包为本地 NuGet 包（.nupkg）
-dotnet pack src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -p:Platform=x64 -c Release
+```bash
+dotnet test tests/LiquidGlass.Core.Tests/LiquidGlass.Core.Tests.csproj -c Release
 ```
 
-> 说明：若构建环境已安装 Windows SDK 的 `fxc.exe` 与 `d2d1effecthelpers.hlsli`，MSBuild 目标 `CompileGlassHlslShaders` 会自动把 3 个 `.hlsl` 文件预编译并嵌入为 `.bin` 字节码；若未找到 `fxc.exe`，库仍会正常构建，并在运行时通过 `d3dcompiler_47.dll` 自动编译嵌入的 HLSL 源码。
+### 2. WinUI 3 库构建与 `AnyCPU` NuGet 打包（Windows 10/11 + .NET 8 SDK）
+
+需要安装 **.NET 8 SDK** 与 **Windows 10/11 SDK (10.0.19041.0+)**：
+
+```powershell
+# 构建 x64 / ARM64 Release（RequireCompiledGlassShaders=true 在缺失 fxc.exe 时报错，适合 CI）
+dotnet build src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -p:Platform=x64 -c Release -p:RequireCompiledGlassShaders=true
+dotnet build src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -p:Platform=ARM64 -c Release -p:RequireCompiledGlassShaders=true
+
+# 打包为平台无关 AnyCPU NuGet 包（同时生成 .nupkg 与 .snupkg 符号包）
+dotnet pack src/LiquidGlass.WinUI/LiquidGlass.WinUI.csproj -p:Platform=AnyCPU -c Release -p:RequireCompiledGlassShaders=true
+```
+
+> 说明：MSBuild 目标 `_ResolveGlassHlslPaths` 会按降序自动探测本机已安装的 Windows SDK（`10.0.26100.0` → `10.0.19041.0`），并执行 Win2D 标准的双阶段 `fxc.exe` 编译（`lib_4_0` `D2D_FUNCTION` + `ps_4_0` `D2D_FULL_SHADER` `/setprivate`）将 3 套 `.bin` 字节码嵌入程序集；若未找到 `fxc.exe` 且未开启 `RequireCompiledGlassShaders=true`，库仍可正常构建并在运行时通过 `d3dcompiler_47.dll` 自动编译嵌入的 HLSL 源码。CI 配置见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
 ## 开源协议
 

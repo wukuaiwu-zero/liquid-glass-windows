@@ -8,19 +8,16 @@
 
 #ifdef D2D_USE_SDK_HELPERS
 #include "d2d1effecthelpers.hlsli"
-#define SAMPLE_SHARP(off) D2DSampleInputAtOffset(0, (off))
-#define SAMPLE_FROST(off) D2DSampleInputAtOffset(1, (off))
+#pragma warning(disable : 4121)
+#define SAMPLE_SHARP(uv, off) D2DSampleInput(0, (uv).xy + (off) * (uv).zw)
+#define SAMPLE_FROST(uv, off) D2DSampleInput(1, (uv).xy + (off) * (uv).zw)
 #else
 Texture2D InputTexture0 : register(t0);
 SamplerState InputSampler0 : register(s0);
 Texture2D InputTexture1 : register(t1);
 SamplerState InputSampler1 : register(s1);
-static float4 _d2dScenePos;
-static float4 _d2dUv0;
-static float4 _d2dUv1;
-float4 D2DGetScenePosition() { return _d2dScenePos; }
-#define SAMPLE_SHARP(off) InputTexture0.Sample(InputSampler0, _d2dUv0.xy + (off) * _d2dUv0.zw)
-#define SAMPLE_FROST(off) InputTexture1.Sample(InputSampler1, _d2dUv1.xy + (off) * _d2dUv1.zw)
+#define SAMPLE_SHARP(uv, off) InputTexture0.SampleLevel(InputSampler0, (uv).xy + (off) * (uv).zw, 0.0)
+#define SAMPLE_FROST(uv, off) InputTexture1.SampleLevel(InputSampler1, (uv).xy + (off) * (uv).zw, 0.0)
 #endif
 
 cbuffer constants : register(b0)
@@ -115,30 +112,30 @@ float tabProfile(float within, float band)
 
 float faceLuma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
-float dimF(float k) { return pow(clamp(k, 0.0001, 1.0), 0.45454545); }
+float dimF(float k) { return pow(abs(clamp(k, 0.0001, 1.0)), 0.45454545); }
 
 float3 dim3(float3 k)
 {
-    return pow(clamp(k, float3(0.0001, 0.0001, 0.0001), float3(1.0, 1.0, 1.0)), float3(0.45454545, 0.45454545, 0.45454545));
+    return pow(abs(clamp(k, float3(0.0001, 0.0001, 0.0001), float3(1.0, 1.0, 1.0))), float3(0.45454545, 0.45454545, 0.45454545));
 }
 
 float bevelHeight(float d, float bevel)
 {
     float b = max(bevel, 1.0);
     float t = clamp(-d / b, 0.0001, 1.0);
-    float inner = 1.0 - pow(t, 0.7142857);
+    float inner = 1.0 - pow(abs(t), 0.7142857);
     return sqrt(max(1.0 - inner * inner, 0.0));
 }
 
-float3 evalSharp(float2 xy, float2 curPx)
+float3 evalSharp(float2 xy, float2 curPx, float4 uv0)
 {
-    float4 c = SAMPLE_SHARP(xy - curPx);
+    float4 c = SAMPLE_SHARP(uv0, xy - curPx);
     return c.rgb + (1.0 - c.a) * uSurface;
 }
 
-float3 evalFrost(float2 xy, float2 curPx)
+float3 evalFrost(float2 xy, float2 curPx, float4 uv1)
 {
-    float4 c = SAMPLE_FROST(xy - curPx);
+    float4 c = SAMPLE_FROST(uv1, xy - curPx);
     return c.rgb + (1.0 - c.a) * uSurface;
 }
 
@@ -158,7 +155,7 @@ float3 faceFinish(float3 seen, float2 n, float dDp, float pxDp, float2 light, fl
     return min(seen + light.x * shine * edgeLine, float3(1.0, 1.0, 1.0));
 }
 
-float4 shadeMetaball(float2 px)
+float4 shadeMetaball(float2 px, float4 uv0, float4 uv1)
 {
     float unit = max(uUnit, 1.0);
     float pxDp = 1.0 / unit;
@@ -187,7 +184,7 @@ float4 shadeMetaball(float2 px)
             );
             float2 n = dot(grad, grad) > 0.000001 ? normalize(grad) : float2(0.0, -1.0);
             hairA = faceLine(distDp, 0.85, pxDp)
-                  * min(uHairline.x * lerp(uHairline.y, 1.0, 1.0 - abs(n.y)) / max(faceLuma(evalSharp(px, px)), 0.35), 0.9);
+                  * min(uHairline.x * lerp(uHairline.y, 1.0, 1.0 - abs(n.y)) / max(faceLuma(evalSharp(px, px, uv0)), 0.35), 0.9);
         }
         return float4(0.0, 0.0, 0.0, clamp(shA + hairA * (1.0 - shA), 0.0, 1.0));
     }
@@ -230,7 +227,7 @@ float4 shadeMetaball(float2 px)
         if (uHairline.x > 0.001 && distDp < 2.5 && distDp > -2.5)
         {
             hairA = faceLine(distDp, 0.85, pxDp)
-                  * min(uHairline.x * lerp(uHairline.y, 1.0, 1.0 - abs(n.y)) / max(faceLuma(evalSharp(px, px)), 0.35), 0.9);
+                  * min(uHairline.x * lerp(uHairline.y, 1.0, 1.0 - abs(n.y)) / max(faceLuma(evalSharp(px, px, uv0)), 0.35), 0.9);
         }
     }
 
@@ -247,7 +244,7 @@ float4 shadeMetaball(float2 px)
         float3 raw;
         if (uFrostMix >= 0.999)
         {
-            raw = evalFrost(bentAt, px);
+            raw = evalFrost(bentAt, px, uv1);
         }
         else
         {
@@ -256,16 +253,16 @@ float4 shadeMetaball(float2 px)
             if (parted > 0.001)
             {
                 sharpCol = float3(
-                    evalSharp(px - n * pull * (1.0 - parted), px).r,
-                    evalSharp(bentAt, px).g,
-                    evalSharp(px - n * pull * (1.0 + parted), px).b
+                    evalSharp(px - n * pull * (1.0 - parted), px, uv0).r,
+                    evalSharp(bentAt, px, uv0).g,
+                    evalSharp(px - n * pull * (1.0 + parted), px, uv0).b
                 );
             }
             else
             {
-                sharpCol = evalSharp(bentAt, px);
+                sharpCol = evalSharp(bentAt, px, uv0);
             }
-            raw = uFrostMix <= 0.001 ? sharpCol : lerp(sharpCol, evalFrost(bentAt, px), clamp(uFrostMix, 0.0, 1.0));
+            raw = uFrostMix <= 0.001 ? sharpCol : lerp(sharpCol, evalFrost(bentAt, px, uv1), clamp(uFrostMix, 0.0, 1.0));
         }
 
         if (uFaceTone.x > 0.0001)
@@ -279,7 +276,7 @@ float4 shadeMetaball(float2 px)
             if (withinDp < 1.0 && uFaceBend.w > 0.5)
             {
                 float outerDp = max(16.0, halfMinDp * 0.5) * tabProfile(withinDp, max(16.0, halfMinDp * 0.4));
-                col = lerp(col, evalFrost(px + n * outerDp * unit, px), 0.6 * (1.0 - withinDp));
+                col = lerp(col, evalFrost(px + n * outerDp * unit, px, uv1), 0.6 * (1.0 - withinDp));
             }
         }
         else
@@ -304,11 +301,11 @@ float4 shadeMetaball(float2 px)
                     float wash = 1.0 - withinDp / max(reachDp, 0.001);
                     float2 edgePx = px - n * distPx;
                     float2 rayPx = n * 60.0 * unit;
-                    float3 farCol = crisp ? evalSharp(edgePx + rayPx, px) : evalFrost(edgePx + rayPx, px);
+                    float3 farCol = crisp ? evalSharp(edgePx + rayPx, px, uv0) : evalFrost(edgePx + rayPx, px, uv1);
                     float3 nearby = crisp
-                        ? (0.42 * evalSharp(edgePx + rayPx * 0.33, px) + 0.34 * evalSharp(edgePx + rayPx * 0.66, px) + 0.24 * farCol)
-                        : max(0.42 * evalFrost(edgePx + rayPx * 0.33, px) + 0.34 * evalFrost(edgePx + rayPx * 0.66, px) + 0.24 * farCol, 0.62 * farCol);
-                    float3 edgeCol = crisp ? evalSharp(edgePx, px) : evalFrost(edgePx, px);
+                        ? (0.42 * evalSharp(edgePx + rayPx * 0.33, px, uv0) + 0.34 * evalSharp(edgePx + rayPx * 0.66, px, uv0) + 0.24 * farCol)
+                        : max(0.42 * evalFrost(edgePx + rayPx * 0.33, px, uv1) + 0.34 * evalFrost(edgePx + rayPx * 0.66, px, uv1) + 0.24 * farCol, 0.62 * farCol);
+                    float3 edgeCol = crisp ? evalSharp(edgePx, px, uv0) : evalFrost(edgePx, px, uv1);
                     float hue = max(max(nearby.r, nearby.g), nearby.b) - min(min(nearby.r, nearby.g), nearby.b);
                     if (hue > 0.008)
                     {
@@ -329,23 +326,23 @@ float4 shadeMetaball(float2 px)
     else
     {
         float edgeL = 1.0 - smoothstep(0.0, bvl * 0.35, withinPx);
-        float2 refr = -n * uRefract * pow(max(edgeL, 0.0001), 1.6);
+        float2 refr = -n * uRefract * pow(abs(max(edgeL, 0.0001)), 1.6);
         float disp = uDisp * 0.35;
         if (disp > 0.005 && edgeL > 0.01)
         {
             col = float3(
-                evalSharp(px + refr * (1.0 + disp), px).r,
-                evalSharp(px + refr, px).g,
-                evalSharp(px + refr * (1.0 - disp), px).b
+                evalSharp(px + refr * (1.0 + disp), px, uv0).r,
+                evalSharp(px + refr, px, uv0).g,
+                evalSharp(px + refr * (1.0 - disp), px, uv0).b
             );
         }
         else
         {
-            col = evalSharp(px + refr, px);
+            col = evalSharp(px + refr, px, uv0);
         }
         if (uFrostMix > 0.001)
         {
-            col = lerp(col, evalFrost(px + refr, px), clamp(uFrostMix, 0.0, 1.0));
+            col = lerp(col, evalFrost(px + refr, px, uv1), clamp(uFrostMix, 0.0, 1.0));
         }
         if (uTintMix > 0.001)
         {
@@ -387,7 +384,7 @@ float4 shadeMetaball(float2 px)
                 bevelHeight(sceneDist(px + float2(0.0, eh)), bvl) - h
             ) / eh;
             float3 surfN = normalize(float3(-hGrad * 42.0 * du, 1.0));
-            fresnel = pow(clamp(1.0 - surfN.z, 0.0001, 1.0), 6.0);
+            fresnel = pow(abs(clamp(1.0 - surfN.z, 0.0001, 1.0)), 6.0);
         }
         float rimW = clamp(du, 1.1, 1.2 * unit);
         float rimLine = 1.0 - smoothstep(0.0, rimW * 1.6, abs(distPx + rimW * 1.8));
@@ -406,7 +403,7 @@ float4 shadeMetaball(float2 px)
         float3 bounce = float3(1.0, 1.0, 1.0);
         if (uSolidTint < 0.5 && uFaceBend.w > 0.5)
         {
-            float3 sOut = evalFrost((px - n * distPx) + n * 32.0 * unit, px);
+            float3 sOut = evalFrost((px - n * distPx) + n * 32.0 * unit, px, uv1);
             float sMax = max(max(sOut.r, sOut.g), sOut.b);
             bounce = lerp(float3(1.0, 1.0, 1.0), sOut / max(sMax, 0.001), smoothstep(0.08, 0.5, sMax));
         }
@@ -430,7 +427,7 @@ float4 shadeMetaball(float2 px)
 #ifdef D2D_USE_SDK_HELPERS
 D2D_PS_ENTRY(main)
 {
-    return shadeMetaball(D2DGetScenePosition().xy);
+    return shadeMetaball(D2DGetScenePosition().xy, D2DGetInputCoordinate(0), D2DGetInputCoordinate(1));
 }
 #else
 float4 main(
@@ -440,9 +437,6 @@ float4 main(
     float4 texelSpaceInput1 : TEXCOORD1
 ) : SV_TARGET
 {
-    _d2dScenePos = sceneSpaceOutput;
-    _d2dUv0 = texelSpaceInput0;
-    _d2dUv1 = texelSpaceInput1;
-    return shadeMetaball(sceneSpaceOutput.xy);
+    return shadeMetaball(sceneSpaceOutput.xy, texelSpaceInput0, texelSpaceInput1);
 }
 #endif

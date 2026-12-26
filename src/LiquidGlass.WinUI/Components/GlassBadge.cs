@@ -75,6 +75,7 @@ public class GlassBadge : UserControl
     private bool _marquee = true;
 
     private float _scrollX;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private long _visibilityCallbackToken;
 
@@ -84,8 +85,6 @@ public class GlassBadge : UserControl
         VerticalAlignment = VerticalAlignment.Center;
 
         _canvas = new CanvasControl();
-        _canvas.CreateResources += OnCanvasCreateResources;
-        _canvas.Draw += OnCanvasDraw;
         Content = _canvas;
 
         _animHandle = GlassFrameLoop.Create(OnTick);
@@ -217,6 +216,12 @@ public class GlassBadge : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         GlassConfig.AddThemeListener(_themeListener);
         AttachBackdropLayout();
         if (_visibilityCallbackToken == 0)
@@ -240,6 +245,12 @@ public class GlassBadge : UserControl
 
         GlassConfig.RemoveThemeListener(_themeListener);
         DetachBackdropLayout();
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
         DisposeGpuResources();
         _renderer?.Dispose();
         _renderer = null;

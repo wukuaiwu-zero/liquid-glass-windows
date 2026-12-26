@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using Microsoft.Graphics.Canvas.UI;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -63,6 +64,7 @@ public class GlassSearch : UserControl
     private double _lastAppliedRightMargin = -1.0;
     private int _pressedDropletIndex = -1;
     private bool _showingHandCursor;
+    private bool _canvasHooked;
 
     private readonly Action _themeListener;
     private readonly Action _backdropConsumer;
@@ -126,7 +128,6 @@ public class GlassSearch : UserControl
         _root.Children.Add(_textBox);
         Content = _root;
 
-        _canvas.Draw += OnCanvasDraw;
         _root.PointerPressed += OnRootPointerPressed;
         _root.PointerReleased += OnRootPointerReleased;
         _root.PointerMoved += OnRootPointerMoved;
@@ -273,6 +274,12 @@ public class GlassSearch : UserControl
 
     private void OnControlLoaded(object sender, RoutedEventArgs e)
     {
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         GlassConfig.AddThemeListener(_themeListener);
         AttachBackdropLayout();
         ApplyColors();
@@ -285,6 +292,13 @@ public class GlassSearch : UserControl
         GlassConfig.RemoveThemeListener(_themeListener);
         _animHandle.Stop();
 
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
+
         if (_backdropLayout != null)
         {
             _backdropLayout.UnregisterConsumer(_backdropConsumer);
@@ -296,6 +310,12 @@ public class GlassSearch : UserControl
         _handCursor?.Dispose();
         _handCursor = null;
 
+        _renderer?.Dispose();
+        _renderer = null;
+    }
+
+    private void OnCanvasCreateResources(CanvasControl sender, CanvasCreateResourcesEventArgs args)
+    {
         _renderer?.Dispose();
         _renderer = null;
     }

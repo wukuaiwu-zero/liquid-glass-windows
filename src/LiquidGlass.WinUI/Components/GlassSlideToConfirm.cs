@@ -96,6 +96,7 @@ public class GlassSlideToConfirm : UserControl
     private readonly List<(float X, long TimeMs)> _touchTrail = new(12);
     private uint? _capturedPointerId;
     private long _visibilityCallbackToken;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _dragging;
     private bool _reopening;
@@ -160,8 +161,6 @@ public class GlassSlideToConfirm : UserControl
             VerticalAlignment = VerticalAlignment.Stretch,
             IsHitTestVisible = false
         };
-        _canvas.Draw += OnCanvasDraw;
-        _canvas.CreateResources += OnCanvasCreateResources;
 
         var root = new Grid
         {
@@ -235,6 +234,12 @@ public class GlassSlideToConfirm : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.Draw += OnCanvasDraw;
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvasHooked = true;
+        }
         EnsureHandCursor();
         GlassConfig.AddThemeListener(_themeListener);
         _visibilityCallbackToken = RegisterPropertyChangedCallback(VisibilityProperty, OnVisibilityPropertyChanged);
@@ -262,6 +267,12 @@ public class GlassSlideToConfirm : UserControl
         _capturedPointerId = null;
         _touchTrail.Clear();
         _staticTrackDirty = true;
+        if (_canvasHooked)
+        {
+            _canvas.Draw -= OnCanvasDraw;
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvasHooked = false;
+        }
         DisposeRenderResources();
     }
 

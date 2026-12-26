@@ -57,7 +57,7 @@ public class GlassActionButton : UserControl
     private string? _cachedLayoutLabel;
     private float _cachedLabelOffsetY;
     private float[] _cachedGlyphX = Array.Empty<float>();
-    private string[] _cachedGlyphStrings = Array.Empty<string>();
+    private CanvasTextLayout?[] _cachedGlyphLayouts = Array.Empty<CanvasTextLayout?>();
     private bool _glyphCacheBuilt;
     private CanvasGeometry? _spinnerArcGeom;
     private CanvasStrokeStyle? _roundStrokeStyle;
@@ -90,6 +90,7 @@ public class GlassActionButton : UserControl
     private bool _swapActive;
     private int _actionSeq;
 
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _isPressed;
     private bool _keyboardPressed;
@@ -103,8 +104,6 @@ public class GlassActionButton : UserControl
         Background = new SolidColorBrush(GlassColor.Transparent);
 
         _canvas = new CanvasControl();
-        _canvas.CreateResources += OnCanvasCreateResources;
-        _canvas.Draw += OnCanvasDraw;
         Content = _canvas;
 
         _animHandle = GlassFrameLoop.Create(OnTick);
@@ -248,9 +247,10 @@ public class GlassActionButton : UserControl
         {
             cb(() =>
             {
-                if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
+                DispatcherQueue? dq = DispatcherQueue;
+                if (dq != null && !dq.HasThreadAccess)
                 {
-                    DispatcherQueue.TryEnqueue(() =>
+                    dq.TryEnqueue(() =>
                     {
                         if (seq == _actionSeq) MarkDone();
                     });
@@ -261,26 +261,34 @@ public class GlassActionButton : UserControl
                 }
             });
         }
-        else if (DispatcherQueue != null)
+        else
         {
-            DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
-            timer.Interval = TimeSpan.FromMilliseconds(1350);
-            timer.IsRepeating = false;
-            timer.Tick += (s, _) =>
+            DispatcherQueue? dq = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
+            if (dq != null)
             {
-                s.Stop();
-                if (ReferenceEquals(_defaultDelayTimer, s))
+                DispatcherQueueTimer timer = dq.CreateTimer();
+                timer.Interval = TimeSpan.FromMilliseconds(1350);
+                timer.IsRepeating = false;
+                timer.Tick += (s, _) =>
                 {
-                    _defaultDelayTimer = null;
-                }
+                    s.Stop();
+                    if (ReferenceEquals(_defaultDelayTimer, s))
+                    {
+                        _defaultDelayTimer = null;
+                    }
 
-                if (seq == _actionSeq && State == GlassActionState.Loading)
-                {
-                    MarkDone();
-                }
-            };
-            _defaultDelayTimer = timer;
-            timer.Start();
+                    if (seq == _actionSeq && State == GlassActionState.Loading)
+                    {
+                        MarkDone();
+                    }
+                };
+                _defaultDelayTimer = timer;
+                timer.Start();
+            }
+            else
+            {
+                MarkDone();
+            }
         }
     }
 
@@ -383,6 +391,12 @@ public class GlassActionButton : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         if (_handCursor == null)
         {
             try
@@ -419,6 +433,12 @@ public class GlassActionButton : UserControl
         _animHandle.Stop();
         GlassConfig.RemoveThemeListener(_themeListener);
         DetachBackdropLayout();
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
         ProtectedCursor = null;
         _handCursor?.Dispose();
         _handCursor = null;
@@ -733,8 +753,8 @@ public class GlassActionButton : UserControl
             {
                 if (_swapActive)
                 {
-                    EnsureGlyphCache(labelLayout, label);
-                    DrawSwappingText(session, EnsureTextFormat(), x, cy + _cachedLabelOffsetY, fg, 4f, _swapStartSec);
+                    EnsureGlyphCache(sender, labelLayout, label);
+                    DrawSwappingText(session, x, cy + _cachedLabelOffsetY, fg, 4f, _swapStartSec);
                 }
                 else
                 {
@@ -811,7 +831,6 @@ public class GlassActionButton : UserControl
 
     private void DrawSwappingText(
         CanvasDrawingSession session,
-        CanvasTextFormat format,
         float startX,
         float lineTopY,
         Color baseColor,
@@ -821,17 +840,17 @@ public class GlassActionButton : UserControl
         float elapsed = (float)(GlassFrameLoop.NowSeconds - swapStartSec);
         float baseAlpha = baseColor.A / 255f;
         float[] xs = _cachedGlyphX;
-        string[] glyphs = _cachedGlyphStrings;
+        CanvasTextLayout?[] glyphs = _cachedGlyphLayouts;
 
         for (int i = 0; i < glyphs.Length; i++)
         {
-            string s = glyphs[i];
-            if (s.Length == 0) continue;
+            CanvasTextLayout? glyph = glyphs[i];
+            if (glyph == null) continue;
             float prog = Math.Clamp((elapsed - i * 0.010f) / 0.25f, 0f, 1f);
             float inv = 1f - prog;
             float ease = 1f - inv * inv * inv;
             Color chColor = GlassColor.WithAlpha(baseColor, baseAlpha * ease);
-            session.DrawText(s, startX + xs[i], lineTopY + (1f - ease) * riseDip, chColor, format);
+            session.DrawTextLayout(glyph, startX + xs[i], lineTopY + (1f - ease) * riseDip, chColor);
         }
     }
 
@@ -859,19 +878,20 @@ public class GlassActionButton : UserControl
         return layout;
     }
 
-    private void EnsureGlyphCache(CanvasTextLayout layout, string text)
+    private void EnsureGlyphCache(ICanvasResourceCreator resourceCreator, CanvasTextLayout layout, string text)
     {
         if (_glyphCacheBuilt) return;
 
+        CanvasTextFormat format = EnsureTextFormat();
         var xs = new List<float>(text.Length);
-        var glyphs = new List<string>(text.Length);
+        var glyphs = new List<CanvasTextLayout?>(text.Length);
         for (int i = 0; i < text.Length; i++)
         {
             int charLen = char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
             if (char.IsWhiteSpace(text[i]))
             {
                 xs.Add(0f);
-                glyphs.Add(string.Empty);
+                glyphs.Add(null);
             }
             else
             {
@@ -879,12 +899,12 @@ public class GlassActionButton : UserControl
                 if (regions.Length > 0)
                 {
                     xs.Add((float)regions[0].LayoutBounds.X);
-                    glyphs.Add(text.Substring(i, charLen));
+                    glyphs.Add(new CanvasTextLayout(resourceCreator, text.Substring(i, charLen), format, 0f, 0f));
                 }
                 else
                 {
                     xs.Add(0f);
-                    glyphs.Add(string.Empty);
+                    glyphs.Add(null);
                 }
             }
 
@@ -892,7 +912,7 @@ public class GlassActionButton : UserControl
         }
 
         _cachedGlyphX = xs.ToArray();
-        _cachedGlyphStrings = glyphs.ToArray();
+        _cachedGlyphLayouts = glyphs.ToArray();
         _glyphCacheBuilt = true;
     }
 
@@ -916,12 +936,17 @@ public class GlassActionButton : UserControl
 
     private void DisposeCachedLayout()
     {
+        for (int i = 0; i < _cachedGlyphLayouts.Length; i++)
+        {
+            _cachedGlyphLayouts[i]?.Dispose();
+        }
+
+        _cachedGlyphLayouts = Array.Empty<CanvasTextLayout?>();
         _cachedLabelLayout?.Dispose();
         _cachedLabelLayout = null;
         _cachedLayoutLabel = null;
         _cachedLabelOffsetY = 0f;
         _cachedGlyphX = Array.Empty<float>();
-        _cachedGlyphStrings = Array.Empty<string>();
         _glyphCacheBuilt = false;
     }
 

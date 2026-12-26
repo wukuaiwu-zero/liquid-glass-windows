@@ -101,7 +101,7 @@ public static class GlassDialog
         {
             XamlRoot = xamlRoot,
             IsLightDismissEnabled = false,
-            ShouldConstrainToRootBounds = false
+            ShouldConstrainToRootBounds = true
         };
 
         var overlay = new GlassDialogOverlay(
@@ -116,9 +116,18 @@ public static class GlassDialog
             onConfirm: onConfirm,
             onCancel: onCancel);
 
-        popup.Child = overlay;
-        popup.IsOpen = true;
-        overlay.Open();
+        try
+        {
+            popup.Child = overlay;
+            popup.IsOpen = true;
+            overlay.Open();
+        }
+        catch
+        {
+            overlay.CleanupResources();
+            popup.Child = null;
+            return static () => { };
+        }
 
         return () => overlay.Dismiss(cancelled: false);
     }
@@ -505,7 +514,7 @@ internal sealed class GlassDialogOverlay : UserControl
         prevFocus?.Focus(FocusState.Programmatic);
     }
 
-    private void CleanupResources()
+    internal void CleanupResources()
     {
         if (_cleanedUp)
         {
@@ -516,6 +525,7 @@ internal sealed class GlassDialogOverlay : UserControl
         _animHandle.Stop();
         GlassConfig.RemoveThemeListener(_themeListener);
         _backdropLayout?.UnregisterConsumer(_backdropListener);
+        _backdropLayout?.ReleaseRequesterCache(_rootGrid);
 
         try
         {
@@ -569,8 +579,8 @@ internal sealed class GlassDialogOverlay : UserControl
             return;
         }
 
-        float w = (float)sender.ActualWidth;
-        float h = (float)sender.ActualHeight;
+        float w = (float)sender.Size.Width;
+        float h = (float)sender.Size.Height;
         if (w <= 1f || h <= 1f)
         {
             return;

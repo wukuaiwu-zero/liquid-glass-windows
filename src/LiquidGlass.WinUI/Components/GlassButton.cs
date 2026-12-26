@@ -54,7 +54,7 @@ public class GlassButton : UserControl
     private float _cachedTextWidth;
     private float _cachedTextOffsetY;
     private float[] _cachedGlyphX = Array.Empty<float>();
-    private string[] _cachedGlyphStrings = Array.Empty<string>();
+    private CanvasTextLayout?[] _cachedGlyphLayouts = Array.Empty<CanvasTextLayout?>();
     private bool _glyphCacheBuilt;
 
     private readonly SpringState _pressSpring = new(0f, 0f);
@@ -88,6 +88,7 @@ public class GlassButton : UserControl
 
     private double _swapStartSec;
     private bool _swapActive;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _isPressed;
     private bool _keyboardPressed;
@@ -101,8 +102,6 @@ public class GlassButton : UserControl
         Background = new SolidColorBrush(GlassColor.Transparent);
 
         _canvas = new CanvasControl();
-        _canvas.CreateResources += OnCanvasCreateResources;
-        _canvas.Draw += OnCanvasDraw;
         Content = _canvas;
 
         _animHandle = GlassFrameLoop.Create(OnTick);
@@ -341,6 +340,12 @@ public class GlassButton : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         if (_handCursor == null)
         {
             try
@@ -368,6 +373,12 @@ public class GlassButton : UserControl
         _animHandle.Stop();
         GlassConfig.RemoveThemeListener(_themeListener);
         DetachBackdropLayout();
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
         ProtectedCursor = null;
         _handCursor?.Dispose();
         _handCursor = null;
@@ -759,8 +770,8 @@ public class GlassButton : UserControl
             {
                 if (_swapActive)
                 {
-                    EnsureGlyphCache(textLayout, _text);
-                    DrawSwappingText(session, EnsureTextFormat(), cursorX, _cachedTextOffsetY, fg, 4.5f, _swapStartSec);
+                    EnsureGlyphCache(sender, textLayout, _text);
+                    DrawSwappingText(session, cursorX, _cachedTextOffsetY, fg, 4.5f, _swapStartSec);
                 }
                 else
                 {
@@ -783,7 +794,6 @@ public class GlassButton : UserControl
 
     private void DrawSwappingText(
         CanvasDrawingSession session,
-        CanvasTextFormat format,
         float startX,
         float lineTopY,
         Color baseColor,
@@ -793,17 +803,17 @@ public class GlassButton : UserControl
         float elapsed = (float)(GlassFrameLoop.NowSeconds - swapStartSec);
         float baseAlpha = baseColor.A / 255f;
         float[] xs = _cachedGlyphX;
-        string[] glyphs = _cachedGlyphStrings;
+        CanvasTextLayout?[] glyphs = _cachedGlyphLayouts;
 
         for (int i = 0; i < glyphs.Length; i++)
         {
-            string s = glyphs[i];
-            if (s.Length == 0) continue;
+            CanvasTextLayout? glyph = glyphs[i];
+            if (glyph == null) continue;
             float prog = Math.Clamp((elapsed - i * 0.010f) / 0.25f, 0f, 1f);
             float inv = 1f - prog;
             float ease = 1f - inv * inv * inv;
             Color chColor = GlassColor.WithAlpha(baseColor, baseAlpha * ease);
-            session.DrawText(s, startX + xs[i], lineTopY + (1f - ease) * riseDip, chColor, format);
+            session.DrawTextLayout(glyph, startX + xs[i], lineTopY + (1f - ease) * riseDip, chColor);
         }
     }
 
@@ -833,19 +843,20 @@ public class GlassButton : UserControl
         return layout;
     }
 
-    private void EnsureGlyphCache(CanvasTextLayout layout, string text)
+    private void EnsureGlyphCache(ICanvasResourceCreator resourceCreator, CanvasTextLayout layout, string text)
     {
         if (_glyphCacheBuilt) return;
 
+        CanvasTextFormat format = EnsureTextFormat();
         var xs = new List<float>(text.Length);
-        var glyphs = new List<string>(text.Length);
+        var glyphs = new List<CanvasTextLayout?>(text.Length);
         for (int i = 0; i < text.Length; i++)
         {
             int charLen = char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
             if (char.IsWhiteSpace(text[i]))
             {
                 xs.Add(0f);
-                glyphs.Add(string.Empty);
+                glyphs.Add(null);
             }
             else
             {
@@ -853,12 +864,12 @@ public class GlassButton : UserControl
                 if (regions.Length > 0)
                 {
                     xs.Add((float)regions[0].LayoutBounds.X);
-                    glyphs.Add(text.Substring(i, charLen));
+                    glyphs.Add(new CanvasTextLayout(resourceCreator, text.Substring(i, charLen), format, 0f, 0f));
                 }
                 else
                 {
                     xs.Add(0f);
-                    glyphs.Add(string.Empty);
+                    glyphs.Add(null);
                 }
             }
 
@@ -866,7 +877,7 @@ public class GlassButton : UserControl
         }
 
         _cachedGlyphX = xs.ToArray();
-        _cachedGlyphStrings = glyphs.ToArray();
+        _cachedGlyphLayouts = glyphs.ToArray();
         _glyphCacheBuilt = true;
     }
 
@@ -891,13 +902,18 @@ public class GlassButton : UserControl
 
     private void DisposeCachedLayout()
     {
+        for (int i = 0; i < _cachedGlyphLayouts.Length; i++)
+        {
+            _cachedGlyphLayouts[i]?.Dispose();
+        }
+
+        _cachedGlyphLayouts = Array.Empty<CanvasTextLayout?>();
         _cachedTextLayout?.Dispose();
         _cachedTextLayout = null;
         _cachedLayoutText = null;
         _cachedTextWidth = 0f;
         _cachedTextOffsetY = 0f;
         _cachedGlyphX = Array.Empty<float>();
-        _cachedGlyphStrings = Array.Empty<string>();
         _glyphCacheBuilt = false;
     }
 

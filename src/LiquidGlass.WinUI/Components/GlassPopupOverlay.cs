@@ -47,6 +47,7 @@ internal sealed class GlassPopupOverlay : Grid
     private readonly Popup _popup = new()
     {
         IsLightDismissEnabled = false,
+        ShouldConstrainToRootBounds = true,
         HorizontalOffset = 0,
         VerticalOffset = 0
     };
@@ -199,9 +200,17 @@ internal sealed class GlassPopupOverlay : Grid
             ?? GlassBackdropLayout.FindInXamlRoot(xamlRoot);
         _backdropLayout?.RegisterConsumer(_backdropConsumer);
 
-        _popup.XamlRoot = xamlRoot;
-        _popup.Child = this;
-        _popup.IsOpen = true;
+        try
+        {
+            _popup.XamlRoot = xamlRoot;
+            _popup.Child = this;
+            _popup.IsOpen = true;
+        }
+        catch
+        {
+            FinishDismiss(triggerReveal: false, restoreFocus: false);
+            return;
+        }
 
         _target = 1f;
         _closing = false;
@@ -547,6 +556,7 @@ internal sealed class GlassPopupOverlay : Grid
         if (_backdropLayout != null)
         {
             _backdropLayout.UnregisterConsumer(_backdropConsumer);
+            _backdropLayout.ReleaseRequesterCache(_canvas);
             _backdropLayout = null;
         }
 
@@ -698,9 +708,12 @@ internal sealed class GlassPopupOverlay : Grid
 
 /// <summary>
 /// Lightweight hit-testable row for popup options and action pills with hand cursor and hover/press feedback.
+/// Inherits from <see cref="UserControl"/> (since <see cref="Border"/> is sealed in WinUI 3) and forwards
+/// <see cref="Border"/> layout/visual properties to an internal <see cref="Border"/>.
 /// </summary>
-internal sealed class GlassPopupRow : Border
+internal sealed class GlassPopupRow : UserControl
 {
+    private readonly Border _border;
     private readonly SolidColorBrush _bgBrush;
     private readonly Color _baseColor;
     private readonly Color _hoverColor;
@@ -708,6 +721,42 @@ internal sealed class GlassPopupRow : Border
     private readonly Action _onClick;
     private InputSystemCursor? _handCursor;
     private bool _isPointerOver;
+
+    public UIElement? Child
+    {
+        get => _border.Child;
+        set => _border.Child = value;
+    }
+
+    public new Thickness Padding
+    {
+        get => _border.Padding;
+        set => _border.Padding = value;
+    }
+
+    public new CornerRadius CornerRadius
+    {
+        get => _border.CornerRadius;
+        set => _border.CornerRadius = value;
+    }
+
+    public new Brush? Background
+    {
+        get => _border.Background;
+        set => _border.Background = value;
+    }
+
+    public new Brush? BorderBrush
+    {
+        get => _border.BorderBrush;
+        set => _border.BorderBrush = value;
+    }
+
+    public new Thickness BorderThickness
+    {
+        get => _border.BorderThickness;
+        set => _border.BorderThickness = value;
+    }
 
     public GlassPopupRow(
         Color baseColor,
@@ -721,9 +770,18 @@ internal sealed class GlassPopupRow : Border
         _pressColor = pressColor;
         _onClick = onClick;
 
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+
         _bgBrush = new SolidColorBrush(baseColor);
-        Background = _bgBrush;
-        CornerRadius = new CornerRadius(cornerRadius);
+        _border = new Border
+        {
+            Background = _bgBrush,
+            CornerRadius = new CornerRadius(cornerRadius),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        Content = _border;
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;

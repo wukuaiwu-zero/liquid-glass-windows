@@ -95,6 +95,7 @@ public class GlassAccordion : UserControl
     private float _cachedLayoutWidth = -1f;
     private bool _usedFallbackHeightEstimate;
     private bool _hoveringItem;
+    private bool _canvasHooked;
     private bool _isLoaded;
     private int _pressedIndex = -1;
     private Point _pressPoint;
@@ -112,8 +113,6 @@ public class GlassAccordion : UserControl
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
-        _canvas.CreateResources += OnCanvasCreateResources;
-        _canvas.Draw += OnCanvasDraw;
 
         _rootGrid = new Grid
         {
@@ -198,7 +197,7 @@ public class GlassAccordion : UserControl
 
     public GlassSurface Surface
     {
-        get => _surfaceOverride ?? GlassConfig.DefaultSurface;
+        get => _surfaceOverride ?? GlassSurface.Frosted;
         set
         {
             _surfaceOverride = value;
@@ -224,6 +223,12 @@ public class GlassAccordion : UserControl
     private void OnAccordionLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         EnsureCursors();
         GlassConfig.AddThemeListener(_themeListener);
         _backdropLayout = GlassBackdropLayout.FindNearest(this) ?? GlassBackdropLayout.FindInXamlRoot(XamlRoot);
@@ -240,6 +245,12 @@ public class GlassAccordion : UserControl
         GlassConfig.RemoveThemeListener(_themeListener);
         _backdropLayout?.UnregisterConsumer(_backdropListener);
         _backdropLayout = null;
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
         DisposeTextCaches();
         DisposeTextFormats();
         DisposeItemRenderers();
@@ -622,8 +633,8 @@ public class GlassAccordion : UserControl
 
     private void OnCanvasDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        float w = (float)sender.ActualWidth;
-        float h = (float)sender.ActualHeight;
+        float w = (float)sender.Size.Width;
+        float h = (float)sender.Size.Height;
         if (w <= 1f || h <= 1f)
         {
             return;
@@ -637,7 +648,7 @@ public class GlassAccordion : UserControl
         float fullCardW = Math.Min(w - padH * 2f, 400f);
         float contentW = Math.Max(fullCardW - 44f, 40f);
         float baseGap = _variant == GlassAccordionVariant.Pills ? 10f : 2f;
-        GlassSurface effectiveSurface = _surfaceOverride ?? GlassSurface.Frosted;
+        GlassSurface effectiveSurface = Surface;
 
         EnsureTextCaches(sender, contentW);
 

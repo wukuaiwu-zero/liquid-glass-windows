@@ -171,7 +171,11 @@ public static class GlassConfig
     private static bool s_uiSettingsInitFailed;
 
     public static GlassSurface DefaultSurface { get; set; } = GlassSurface.Hybrid;
-    public static GlassTempo Tempo { get; set; } = GlassTempo.Default;
+    public static GlassTempo Tempo
+    {
+        get => GlassSprings.Tempo;
+        set => GlassSprings.Tempo = value;
+    }
     public static bool IsDark { get; set; }
     public static GlassPalette? PaletteOverride { get; set; }
     public static bool? ReducedMotionOverride { get; set; }

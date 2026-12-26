@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
@@ -62,7 +63,7 @@ public sealed class GlassRenderer : IDisposable
     private readonly CanvasGradientStop[] _fallbackFillStops = new CanvasGradientStop[2];
     private readonly CanvasGradientStop[] _fallbackLightStops = new CanvasGradientStop[2];
     private readonly CanvasGradientStop[] _fallbackRimStops = new CanvasGradientStop[3];
-    private CanvasDrawingSession? _activeSession;
+    private WeakReference<CanvasDrawingSession>? _activeSessionRef;
     private CanvasDevice? _lastDevice;
     private int _lensPoolIndex;
     private int _metaballPoolIndex;
@@ -177,13 +178,20 @@ public sealed class GlassRenderer : IDisposable
 
                 effect.Source1 = pair.SharpImage;
                 effect.Source2 = pair.FrostImage;
-                int maxOffset = (int)Math.Ceiling(96f * dpiScale);
+                float maxHalfPx = MathF.Max(scaledHalfW, scaledHalfH) * dpiScale;
+                float magShiftPx = optics.Magnification > 0f
+                    ? maxHalfPx * (optics.Magnification / (1f + optics.Magnification))
+                    : 0f;
+                float refrShiftPx = optics.RefractionDip * dpiScale * (1f + optics.Dispersion * 0.35f);
+                float spillPx = pair.IsFullScreen ? 84f * dpiScale : 0f;
+                float requiredOffsetPx = MathF.Max(MathF.Max(96f * dpiScale, spillPx), magShiftPx + refrShiftPx + 16f * dpiScale);
+                int maxOffset = Math.Clamp((int)Math.Ceiling(requiredOffsetPx), 1, 2048);
                 if (effect.MaxSamplerOffset != maxOffset)
                 {
                     effect.MaxSamplerOffset = maxOffset;
                 }
 
-                HashSet<string> keys = s_lensKeys!;
+                HashSet<string> keys = Volatile.Read(ref s_lensKeys)!;
                 SetProp(effect, keys, "uSize", new Vector2(w * dpiScale, h * dpiScale));
                 SetProp(effect, keys, "uCenter", new Vector2(p.CenterX * dpiScale, p.CenterY * dpiScale));
                 SetProp(effect, keys, "uHalf", new Vector2(scaledHalfW * dpiScale, scaledHalfH * dpiScale));
@@ -393,13 +401,16 @@ public sealed class GlassRenderer : IDisposable
 
                 effect.Source1 = pair.SharpImage;
                 effect.Source2 = pair.FrostImage;
-                int maxOffset = (int)Math.Ceiling(96f * dpiScale);
+                float refrShiftPx = optics.RefractionDip * dpiScale * (1f + optics.Dispersion * 0.35f);
+                float spillPx = pair.IsFullScreen ? 84f * dpiScale : 0f;
+                float requiredOffsetPx = MathF.Max(MathF.Max(96f * dpiScale, spillPx), refrShiftPx + 36f * dpiScale);
+                int maxOffset = Math.Clamp((int)Math.Ceiling(requiredOffsetPx), 1, 2048);
                 if (effect.MaxSamplerOffset != maxOffset)
                 {
                     effect.MaxSamplerOffset = maxOffset;
                 }
 
-                HashSet<string> keys = s_metaballKeys!;
+                HashSet<string> keys = Volatile.Read(ref s_metaballKeys)!;
                 SetProp(effect, keys, "uSize", new Vector2(viewW * dpiScale, viewH * dpiScale));
                 SetProp(effect, keys, "uUnit", dpiScale);
                 SetProp(effect, keys, "uBody", new Vector4(bodyCx * dpiScale, bodyCy * dpiScale, bodyHx * dpiScale, bodyHy * dpiScale));
@@ -673,9 +684,16 @@ public sealed class GlassRenderer : IDisposable
         }
         _lastDevice = device;
 
-        if (!ReferenceEquals(_activeSession, session))
+        if (_activeSessionRef == null || !_activeSessionRef.TryGetTarget(out CanvasDrawingSession? active) || !ReferenceEquals(active, session))
         {
-            _activeSession = session;
+            if (_activeSessionRef == null)
+            {
+                _activeSessionRef = new WeakReference<CanvasDrawingSession>(session);
+            }
+            else
+            {
+                _activeSessionRef.SetTarget(session);
+            }
             _lensPoolIndex = 0;
             _metaballPoolIndex = 0;
         }
@@ -697,9 +715,10 @@ public sealed class GlassRenderer : IDisposable
 
         created.Source1Mapping = SamplerCoordinateMapping.Offset;
         created.Source2Mapping = SamplerCoordinateMapping.Offset;
-        if (s_lensKeys == null)
+        if (Volatile.Read(ref s_lensKeys) == null)
         {
-            s_lensKeys = new HashSet<string>(created.Properties.Keys, StringComparer.Ordinal);
+            var keys = new HashSet<string>(created.Properties.Keys, StringComparer.Ordinal);
+            Interlocked.CompareExchange(ref s_lensKeys, keys, null);
         }
 
         _lensPool.Add(created);
@@ -723,9 +742,10 @@ public sealed class GlassRenderer : IDisposable
 
         created.Source1Mapping = SamplerCoordinateMapping.Offset;
         created.Source2Mapping = SamplerCoordinateMapping.Offset;
-        if (s_metaballKeys == null)
+        if (Volatile.Read(ref s_metaballKeys) == null)
         {
-            s_metaballKeys = new HashSet<string>(created.Properties.Keys, StringComparer.Ordinal);
+            var keys = new HashSet<string>(created.Properties.Keys, StringComparer.Ordinal);
+            Interlocked.CompareExchange(ref s_metaballKeys, keys, null);
         }
 
         _metaballPool.Add(created);
@@ -757,7 +777,7 @@ public sealed class GlassRenderer : IDisposable
 
         _lensPoolIndex = 0;
         _metaballPoolIndex = 0;
-        _activeSession = null;
+        _activeSessionRef = null;
     }
 
     public void Dispose()

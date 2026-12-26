@@ -84,6 +84,7 @@ public class GlassDateReel : UserControl
     private float _downY;
     private float _dragStartPos;
     private float _maxDragDeltaDip;
+    private bool _canvasHooked;
 
     /// <summary>Callback invoked when the selected (Month 1..12, Day 1..31, Year) changes.</summary>
     public Action<int, int, int>? OnDateChanged { get; set; }
@@ -99,8 +100,6 @@ public class GlassDateReel : UserControl
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch
         };
-        _canvas.CreateResources += OnCanvasCreateResources;
-        _canvas.Draw += OnCanvasDraw;
 
         _rootGrid = new Grid
         {
@@ -182,7 +181,7 @@ public class GlassDateReel : UserControl
         _lastTickSlot[1] = dIdx;
         _lastTickSlot[2] = yIdx;
 
-        if (!animate || GlassConfig.IsReducedMotion())
+        if (!animate || !IsLoaded || GlassConfig.IsReducedMotion())
         {
             _springs[0].Snap(_targets[0]);
             _springs[1].Snap(_targets[1]);
@@ -282,7 +281,15 @@ public class GlassDateReel : UserControl
             _springs[1].X = curSlot + deltaOffset;
             _targets[1] = clampedSlot;
             _lastTickSlot[1] = PosMod((int)MathF.Round(_springs[1].X), newDayCount);
-            _animHandle.Schedule();
+            if (IsLoaded && !GlassConfig.IsReducedMotion())
+            {
+                _animHandle.Schedule();
+            }
+            else
+            {
+                _springs[1].Snap(_targets[1]);
+                InvalidateCanvas();
+            }
         }
     }
 
@@ -295,6 +302,13 @@ public class GlassDateReel : UserControl
 
     private void OnReelLoaded(object sender, RoutedEventArgs e)
     {
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
+
         if (_handCursor is null)
         {
             try
@@ -317,6 +331,12 @@ public class GlassDateReel : UserControl
         _animHandle.Stop();
         _activeCol = -1;
         GlassConfig.RemoveThemeListener(_themeListener);
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
         DisposeLabelCache();
         DisposeGeometryCache();
         _textFormat?.Dispose();
@@ -761,8 +781,8 @@ public class GlassDateReel : UserControl
 
     private void OnCanvasDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        float w = (float)sender.ActualWidth;
-        float h = (float)sender.ActualHeight;
+        float w = (float)sender.Size.Width;
+        float h = (float)sender.Size.Height;
         if (w <= 1f || h <= 1f)
         {
             return;

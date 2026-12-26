@@ -45,6 +45,7 @@ public sealed class GlassToaster
     private readonly WeakReference<XamlRoot> _xamlRootRef;
     private readonly List<GlassToastItem> _items = new();
     private readonly Dictionary<long, DispatcherQueueTimer> _dismissTimers = new();
+    private readonly HashSet<long> _deferredDismissIds = new();
     private long _nextId = 1L;
     private Popup? _popup;
     private GlassToastOverlay? _overlay;
@@ -97,29 +98,56 @@ public sealed class GlassToaster
 
         if (durationMs > 0)
         {
-            var queue = GetDispatcherQueue();
-            if (queue is not null)
-            {
-                var timer = queue.CreateTimer();
-                timer.Interval = TimeSpan.FromMilliseconds(durationMs);
-                timer.IsRepeating = false;
-                long capturedId = item.Id;
-                timer.Tick += (_, _) =>
-                {
-                    timer.Stop();
-                    Dismiss(capturedId);
-                };
-                _dismissTimers[item.Id] = timer;
-                timer.Start();
-            }
+            ScheduleAutoDismiss(item.Id, durationMs);
         }
 
         return item.Id;
     }
 
+    private void ScheduleAutoDismiss(long itemId, int delayMs)
+    {
+        var queue = GetDispatcherQueue();
+        if (queue is null)
+        {
+            return;
+        }
+
+        if (_dismissTimers.Remove(itemId, out var existing))
+        {
+            existing.Stop();
+        }
+
+        var timer = queue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            _dismissTimers.Remove(itemId);
+            if (_overlay?.IsItemInteracting(itemId) == true)
+            {
+                _deferredDismissIds.Add(itemId);
+                return;
+            }
+
+            Dismiss(itemId);
+        };
+        _dismissTimers[itemId] = timer;
+        timer.Start();
+    }
+
+    private void OnItemInteractionEnded(long id)
+    {
+        if (_deferredDismissIds.Remove(id) && _items.Exists(t => t.Id == id))
+        {
+            ScheduleAutoDismiss(id, 600);
+        }
+    }
+
     /// <summary>Dismisses the toast with the specified <paramref name="id"/>.</summary>
     public void Dismiss(long id)
     {
+        _deferredDismissIds.Remove(id);
         if (_dismissTimers.Remove(id, out var timer))
         {
             timer.Stop();
@@ -136,6 +164,7 @@ public sealed class GlassToaster
     /// <summary>Dismisses all active toasts and closes the overlay popup.</summary>
     public void Clear()
     {
+        _deferredDismissIds.Clear();
         foreach (var timer in _dismissTimers.Values)
         {
             timer.Stop();
@@ -173,12 +202,21 @@ public sealed class GlassToaster
         {
             XamlRoot = xamlRoot,
             IsLightDismissEnabled = false,
-            ShouldConstrainToRootBounds = false
+            ShouldConstrainToRootBounds = true
         };
 
-        var overlay = new GlassToastOverlay(xamlRoot, Dismiss, Clear, OnOverlayDetached);
-        popup.Child = overlay;
-        popup.IsOpen = true;
+        var overlay = new GlassToastOverlay(xamlRoot, Dismiss, Clear, OnOverlayDetached, OnItemInteractionEnded);
+        try
+        {
+            popup.Child = overlay;
+            popup.IsOpen = true;
+        }
+        catch
+        {
+            overlay.DisposeOverlay();
+            popup.Child = null;
+            return null;
+        }
 
         _popup = popup;
         _overlay = overlay;
@@ -187,6 +225,7 @@ public sealed class GlassToaster
 
     private void OnOverlayDetached()
     {
+        _deferredDismissIds.Clear();
         foreach (var timer in _dismissTimers.Values)
         {
             timer.Stop();
@@ -228,6 +267,7 @@ internal sealed class GlassToastOverlay : Grid
     private readonly Action<long> _onDismissItem;
     private readonly Action _onClearAll;
     private readonly Action _onExternalUnloaded;
+    private readonly Action<long> _onItemInteractionEnded;
 
     private readonly Grid _columnHost;
     private readonly StackPanel _headerBar;
@@ -252,6 +292,8 @@ internal sealed class GlassToastOverlay : Grid
     private WeakReference<FrameworkElement>? _leanHostRef;
     private CompositeTransform? _attachedLeanTransform;
     private bool _ownedLeanTransform;
+    private Point _savedHostOrigin;
+    private bool _hasSavedHostOrigin;
     private double _baseLeanScaleX = 1.0;
     private double _baseLeanScaleY = 1.0;
     private double _baseLeanTranslateY;
@@ -260,12 +302,14 @@ internal sealed class GlassToastOverlay : Grid
         XamlRoot xamlRoot,
         Action<long> onDismissItem,
         Action onClearAll,
-        Action onExternalUnloaded)
+        Action onExternalUnloaded,
+        Action<long> onItemInteractionEnded)
     {
         _xamlRoot = xamlRoot;
         _onDismissItem = onDismissItem;
         _onClearAll = onClearAll;
         _onExternalUnloaded = onExternalUnloaded;
+        _onItemInteractionEnded = onItemInteractionEnded;
 
         // Background MUST stay null so all empty areas outside cards and buttons are 100% click-through!
         Background = null;
@@ -337,6 +381,19 @@ internal sealed class GlassToastOverlay : Grid
         Unloaded += OnOverlayUnloaded;
     }
 
+    public bool IsItemInteracting(long id)
+    {
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            if (_cards[i].ItemId == id)
+            {
+                return _cards[i].IsInteracting;
+            }
+        }
+
+        return false;
+    }
+
     public void Sync(IReadOnlyList<GlassToastItem> items, bool triggerLean)
     {
         if (_disposed)
@@ -396,7 +453,8 @@ internal sealed class GlassToastOverlay : Grid
                         Sync(_currentItems, triggerLean: false);
                     }
                 },
-                onDismiss: () => _onDismissItem(item.Id))
+                onDismiss: () => _onDismissItem(item.Id),
+                onInteractionEnded: () => _onItemInteractionEnded(item.Id))
             {
                 Height = CardHeight,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -578,6 +636,8 @@ internal sealed class GlassToastOverlay : Grid
             {
                 _attachedLeanTransform = new CompositeTransform();
                 _ownedLeanTransform = true;
+                _savedHostOrigin = host.RenderTransformOrigin;
+                _hasSavedHostOrigin = true;
                 _baseLeanScaleX = 1.0;
                 _baseLeanScaleY = 1.0;
                 _baseLeanTranslateY = 0.0;
@@ -646,10 +706,17 @@ internal sealed class GlassToastOverlay : Grid
             _attachedLeanTransform.TranslateY = _baseLeanTranslateY;
             if (_ownedLeanTransform
                 && _leanHostRef is not null
-                && _leanHostRef.TryGetTarget(out var host)
-                && ReferenceEquals(host.RenderTransform, _attachedLeanTransform))
+                && _leanHostRef.TryGetTarget(out var host))
             {
-                host.RenderTransform = null;
+                if (ReferenceEquals(host.RenderTransform, _attachedLeanTransform))
+                {
+                    host.RenderTransform = null;
+                }
+
+                if (_hasSavedHostOrigin)
+                {
+                    host.RenderTransformOrigin = _savedHostOrigin;
+                }
             }
         }
 
@@ -660,6 +727,7 @@ internal sealed class GlassToastOverlay : Grid
         _leanHostRef = null;
         _attachedLeanTransform = null;
         _ownedLeanTransform = false;
+        _hasSavedHostOrigin = false;
         _baseLeanScaleX = 1.0;
         _baseLeanScaleY = 1.0;
         _baseLeanTranslateY = 0.0;
@@ -683,8 +751,10 @@ internal sealed class ToastCardView : Grid
     private readonly GlassToastItem _item;
     private readonly Action _onTapPile;
     private readonly Action _onDismiss;
+    private readonly Action _onInteractionEnded;
 
     public long ItemId => _item.Id;
+    public bool IsInteracting => _pointerDown || _draggingSwipe || _actionPressed;
 
     private readonly CanvasControl _canvas;
     private readonly Grid _contentRow;
@@ -715,6 +785,7 @@ internal sealed class ToastCardView : Grid
     private bool _contentVisible = true;
     private bool _pointerDown;
     private bool _actionPressed;
+    private uint? _actionPointerId;
     private bool _draggingSwipe;
     private bool _dismissingSwipe;
     private bool _disposed;
@@ -725,13 +796,15 @@ internal sealed class ToastCardView : Grid
         GlassBackdropLayout? backdropLayout,
         GlassToastItem item,
         Action onTapPile,
-        Action onDismiss)
+        Action onDismiss,
+        Action onInteractionEnded)
     {
         _parentOverlay = parentOverlay;
         _backdropLayout = backdropLayout;
         _item = item;
         _onTapPile = onTapPile;
         _onDismiss = onDismiss;
+        _onInteractionEnded = onInteractionEnded;
 
         // Card bounds ARE hit-testable while outer overlay remains click-through
         Background = new SolidColorBrush(GlassColor.Transparent);
@@ -837,6 +910,9 @@ internal sealed class ToastCardView : Grid
             };
             _actionPill.PointerPressed += OnActionPillPointerPressed;
             _actionPill.PointerReleased += OnActionPillPointerReleased;
+            _actionPill.PointerCanceled += OnActionPillPointerCanceled;
+            _actionPill.PointerCaptureLost += OnActionPillPointerCanceled;
+            _actionPill.PointerExited += OnActionPillPointerExited;
             Grid.SetColumn(_actionPill, 1);
             _contentRow.Children.Add(_actionPill);
         }
@@ -944,7 +1020,12 @@ internal sealed class ToastCardView : Grid
         {
             _actionPill.PointerPressed -= OnActionPillPointerPressed;
             _actionPill.PointerReleased -= OnActionPillPointerReleased;
+            _actionPill.PointerCanceled -= OnActionPillPointerCanceled;
+            _actionPill.PointerCaptureLost -= OnActionPillPointerCanceled;
+            _actionPill.PointerExited -= OnActionPillPointerExited;
         }
+
+        _backdropLayout?.ReleaseRequesterCache(this);
 
         _canvas.Draw -= OnCanvasDraw;
         try
@@ -962,6 +1043,11 @@ internal sealed class ToastCardView : Grid
 
     private void OnActionPillPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (_actionPill is null || _disposed)
+        {
+            return;
+        }
+
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse
             && !e.GetCurrentPoint(_actionPill).Properties.IsLeftButtonPressed)
         {
@@ -969,20 +1055,72 @@ internal sealed class ToastCardView : Grid
         }
 
         _actionPressed = true;
+        _actionPointerId = e.Pointer.PointerId;
+        _actionPill.CapturePointer(e.Pointer);
+        _actionPill.Opacity = 0.78;
         e.Handled = true;
     }
 
     private void OnActionPillPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_actionPressed || _actionPill is null)
+        {
+            return;
+        }
+
+        if (_actionPointerId.HasValue && e.Pointer.PointerId != _actionPointerId.Value)
+        {
+            return;
+        }
+
+        _actionPressed = false;
+        _actionPointerId = null;
+        _actionPill.ReleasePointerCapture(e.Pointer);
+        _actionPill.Opacity = 1.0;
+        e.Handled = true;
+
+        Point pt = e.GetCurrentPoint(_actionPill).Position;
+        bool inside = pt.X >= 0 && pt.X <= _actionPill.ActualWidth
+            && pt.Y >= 0 && pt.Y <= _actionPill.ActualHeight;
+        if (inside)
+        {
+            _item.OnAction?.Invoke();
+            _onDismiss();
+        }
+        else
+        {
+            _onInteractionEnded();
+        }
+    }
+
+    private void OnActionPillPointerCanceled(object sender, PointerRoutedEventArgs e)
     {
         if (!_actionPressed)
         {
             return;
         }
 
+        if (_actionPointerId.HasValue && e.Pointer.PointerId != _actionPointerId.Value)
+        {
+            return;
+        }
+
         _actionPressed = false;
-        e.Handled = true;
-        _item.OnAction?.Invoke();
-        _onDismiss();
+        _actionPointerId = null;
+        if (_actionPill is not null)
+        {
+            _actionPill.ReleasePointerCapture(e.Pointer);
+            _actionPill.Opacity = 1.0;
+        }
+        _onInteractionEnded();
+    }
+
+    private void OnActionPillPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_actionPill is not null && !_actionPressed)
+        {
+            _actionPill.Opacity = 1.0;
+        }
     }
 
     private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -1087,6 +1225,7 @@ internal sealed class ToastCardView : Grid
             {
                 _onTapPile();
             }
+            _onInteractionEnded();
         }
     }
 
@@ -1136,8 +1275,8 @@ internal sealed class ToastCardView : Grid
             return;
         }
 
-        float w = (float)sender.ActualWidth;
-        float h = (float)sender.ActualHeight;
+        float w = (float)sender.Size.Width;
+        float h = (float)sender.Size.Height;
         if (w <= 1f || h <= 1f)
         {
             return;

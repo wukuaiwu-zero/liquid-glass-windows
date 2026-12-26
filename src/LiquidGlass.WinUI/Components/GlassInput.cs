@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using Microsoft.Graphics.Canvas.UI;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -52,6 +53,7 @@ public class GlassInput : UserControl
     private float _clearR;
     private bool _clearPressed;
     private bool _showingHandCursor;
+    private bool _canvasHooked;
 
     private GlassSurface? _surfaceOverride;
 
@@ -121,7 +123,6 @@ public class GlassInput : UserControl
         _root.Children.Add(_textBox);
         Content = _root;
 
-        _canvas.Draw += OnCanvasDraw;
         _root.PointerPressed += OnRootPointerPressed;
         _root.PointerReleased += OnRootPointerReleased;
         _root.PointerMoved += OnRootPointerMoved;
@@ -245,6 +246,12 @@ public class GlassInput : UserControl
 
     private void OnControlLoaded(object sender, RoutedEventArgs e)
     {
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         GlassConfig.AddThemeListener(_themeListener);
         AttachBackdropLayout();
         ApplyColors();
@@ -257,6 +264,13 @@ public class GlassInput : UserControl
         GlassConfig.RemoveThemeListener(_themeListener);
         _animHandle.Stop();
 
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
+
         if (_backdropLayout != null)
         {
             _backdropLayout.UnregisterConsumer(_backdropConsumer);
@@ -268,6 +282,12 @@ public class GlassInput : UserControl
         _handCursor?.Dispose();
         _handCursor = null;
 
+        _renderer?.Dispose();
+        _renderer = null;
+    }
+
+    private void OnCanvasCreateResources(CanvasControl sender, CanvasCreateResourcesEventArgs args)
+    {
         _renderer?.Dispose();
         _renderer = null;
     }

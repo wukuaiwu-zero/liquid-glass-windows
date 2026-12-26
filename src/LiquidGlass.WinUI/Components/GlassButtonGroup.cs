@@ -69,6 +69,7 @@ public class GlassButtonGroup : UserControl
     private float _pointerX;
     private float _pointerY;
 
+    private bool _canvasHooked;
     private bool _isLoaded;
     private bool _isPointerDown;
     private bool _keyboardPressed;
@@ -82,8 +83,6 @@ public class GlassButtonGroup : UserControl
         Background = new SolidColorBrush(GlassColor.Transparent);
 
         _canvas = new CanvasControl();
-        _canvas.CreateResources += OnCanvasCreateResources;
-        _canvas.Draw += OnCanvasDraw;
         Content = _canvas;
 
         _animHandle = GlassFrameLoop.Create(OnTick);
@@ -223,6 +222,12 @@ public class GlassButtonGroup : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = true;
+        if (!_canvasHooked)
+        {
+            _canvas.CreateResources += OnCanvasCreateResources;
+            _canvas.Draw += OnCanvasDraw;
+            _canvasHooked = true;
+        }
         if (_handCursor == null)
         {
             try
@@ -251,6 +256,12 @@ public class GlassButtonGroup : UserControl
         _animHandle.Stop();
         GlassConfig.RemoveThemeListener(_themeListener);
         DetachBackdropLayout();
+        if (_canvasHooked)
+        {
+            _canvas.CreateResources -= OnCanvasCreateResources;
+            _canvas.Draw -= OnCanvasDraw;
+            _canvasHooked = false;
+        }
         ProtectedCursor = null;
         _handCursor?.Dispose();
         _handCursor = null;
