@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" width="96" height="96" alt="Liquid Glass Windows Icon" />
+</p>
+
 # Liquid Glass Windows (`LiquidGlass.WinUI`)
 
 基于 [liquidglass.onemorethink.dev](https://liquidglass.onemorethink.dev/docs)（MIT）与 `liquid-glass-android` 1:1 移植的独立可复用 **Windows 原生 WinUI 3 + Win2D + Direct2D HLSL 液态玻璃纯组件库**（.NET 8 / C# 12）。

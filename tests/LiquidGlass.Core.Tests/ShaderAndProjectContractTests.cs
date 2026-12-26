@@ -263,6 +263,14 @@ public sealed class ShaderAndProjectContractTests
             Assert.Contains($"\"{shader}\"", shadersSrc, StringComparison.Ordinal);
         }
 
+        // Verify NuGet PackageIcon & icon assets exist
+        string packageIcon = doc.Descendants("PackageIcon").Single().Value.Trim();
+        Assert.Equal("icon.png", packageIcon);
+        string pngIconPath = Path.Combine(repoRoot, "assets", "icon.png");
+        string icoPath = Path.Combine(repoRoot, "assets", "liquid-glass.ico");
+        Assert.True(File.Exists(pngIconPath) && new FileInfo(pngIconPath).Length > 1024, "Missing or empty assets/icon.png");
+        Assert.True(File.Exists(icoPath) && new FileInfo(icoPath).Length > 1024, "Missing or empty assets/liquid-glass.ico");
+
         // Verify AnyCPU platform and two-pass FXC compilation exist in csproj
         string platforms = doc.Descendants("Platforms").Single().Value;
         Assert.Contains("AnyCPU", platforms, StringComparison.Ordinal);

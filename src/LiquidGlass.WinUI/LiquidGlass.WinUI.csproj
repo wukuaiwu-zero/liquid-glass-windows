@@ -18,10 +18,11 @@
 
     <!-- NuGet Package Metadata -->
     <PackageId>LiquidGlass.WinUI</PackageId>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Authors>Liquid Glass Windows contributors</Authors>
     <Description>Native WinUI 3 + Win2D + HLSL refractive liquid glass UI component library (all 22 components + motion helpers), ported 1:1 from liquid-glass-android.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageIcon>icon.png</PackageIcon>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/wukuaiwu-zero/liquid-glass-windows</PackageProjectUrl>
     <RepositoryUrl>https://github.com/wukuaiwu-zero/liquid-glass-windows.git</RepositoryUrl>
@@ -39,6 +40,7 @@
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="..\..\assets\icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <!-- Always embed raw HLSL sources so runtime D3DCompile (d3dcompiler_47.dll) works even without Windows SDK fxc.exe -->
