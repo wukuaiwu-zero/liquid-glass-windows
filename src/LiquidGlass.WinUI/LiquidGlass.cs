@@ -38,5 +38,5 @@ namespace LiquidGlass.WinUI;
 /// </summary>
 public static class LiquidGlassLibrary
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.0.1";
 }

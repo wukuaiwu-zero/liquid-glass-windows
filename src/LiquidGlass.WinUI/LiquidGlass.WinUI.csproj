@@ -15,7 +15,7 @@
 
     <!-- NuGet Package Metadata -->
     <PackageId>LiquidGlass.WinUI</PackageId>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>Liquid Glass Windows contributors</Authors>
     <Description>Native WinUI 3 + Win2D + HLSL refractive liquid glass UI component library (all 22 components + motion helpers), ported 1:1 from liquid-glass-android.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
